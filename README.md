@@ -49,6 +49,7 @@ Later sessions reuse these thumbnails from the vault.
 | Connect a selection | `C` |
 | Explore an image | `E` |
 | Open properties | `I` |
+| Undo, also after a restart | `Ctrl` or `⌘` + `Z` |
 | Every shortcut | `?` |
 
 Keyboard controls apply inside the graph.

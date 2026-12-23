@@ -4,7 +4,7 @@ import type {EdgeRecord, GraphSnapshot, ImageRecord, Properties, RegionRecord} f
 import {newId} from './types';
 import {ANNOTATIONS_KEY, LINKS_KEY, RESERVED_KEYS, isRecord, parseProperties, relationOf} from './properties';
 import {NOTES_ROOT, OLD_NOTES_ROOT, PLUGIN_ROOT, baseName, companionCandidates, companionStem, companionLinks, companionPath, sameLinks} from './links';
-import {History, type Entry} from './history';
+import {History, become, describeWhen, entriesOf, entry, interrupted, ordered, same, sides, type Direction, type Entry, type Look, type Shelf, type Step, type StepView} from './history';
 import {annotationId, isForeignRegion, type ImageSource} from './annotations';
 import {DAMAGED_ROOT, ensureFolder, isFile} from './folders';
 import {DamagedFileError, ShardStore, validateRecord, type DamagedFile, type Kind, type Stored} from './shards';
@@ -28,9 +28,7 @@ export class GraphStore {
   private loaded = false;
   private persistedImages = new Set<string>();
   private queue: Promise<unknown> = Promise.resolve();
-  private readonly history = new History();
-  /** Collecting while a labelled mutation runs, null otherwise. */
-  private journal: Entry[] | null = null;
+  private readonly history: History;
 
   /** What the last load could not read. Every write asks it first. */
   private damage = new Damage();
@@ -43,14 +41,19 @@ export class GraphStore {
   private readonly oldNotes = new Map<string, string>();
 
   private readonly shards: ShardStore;
-  constructor(private readonly app: App, private readonly changed: () => void) { this.shards = new ShardStore(app); this.renames = new PendingRenames(app); }
+  /** Without a shelf, undo lasts as long as this object. `trouble` hears once when steps cannot be read or kept. */
+  constructor(private readonly app: App, private readonly changed: () => void, shelf?: Shelf, trouble: (message: string) => void = () => {}, now: () => number = Date.now) {
+    this.shards = new ShardStore(app); this.renames = new PendingRenames(app); this.history = new History(shelf, now); this.history.trouble = trouble; this.now = now;
+  }
+  private readonly now: () => number;
 
   /**
    * Read the vault again. A file that cannot be read costs its own records and no others: it is
    * named in `damageState`, what was read from it before stays on screen, and nothing here or
    * later writes to it. Only `repairFiles` does, when the owner asks.
    */
-  async load(): Promise<void> { await this.enqueue(async () => {
+  async load(): Promise<void> { await this.enqueue(() => this.readData()); }
+  private async readData(): Promise<void> {
     await this.renames.load();
     const stored = await this.shards.readAll(this.renames.files), damage = new Damage(stored.damaged);
     const images = new Map(stored.images.map(record => [record.id, this.renames.apply(record)]));
@@ -72,7 +75,7 @@ export class GraphStore {
     this.loaded = true;
     await this.followNotes();
     await this.refreshCatalogInternal(false);
-  }); }
+  }
 
   /**
    * Find the ids of images whose record is unread, and add them to `images`.
@@ -164,7 +167,7 @@ export class GraphStore {
   }); }
 
   /** Write damaged files again from what the graph can show, each after an exact copy of it is safe. One that fails stops no other. */
-  async repairFiles(paths: readonly string[]): Promise<RepairResult> { return this.mutate(null, async () => {
+  async repairFiles(paths: readonly string[]): Promise<RepairResult> { return this.mutate(async () => {
     const result: RepairResult = {done: [], failed: []};
     for (const path of paths) {
       const file = this.damage.files.find(item => item.path === path);
@@ -183,7 +186,7 @@ export class GraphStore {
    * the image notes, and name them in a note first. It is the only time a link that no record
    * explains is removed. At any other time its record can still be on its way.
    */
-  async dropLostLinks(): Promise<string | undefined> { return this.mutate(null, async () => {
+  async dropLostLinks(): Promise<string | undefined> { return this.mutate(async () => {
     if (!this.edgesRepaired || this.damage.hides('edges') || this.damage.hides('images')) return undefined;
     this.edgesRepaired = false;
     const lost = await this.findLostConnections();
@@ -196,7 +199,7 @@ export class GraphStore {
   }); }
 
   /** Save the image records whose renames waited for a damaged file, now that it can be read. */
-  async finishRenames(): Promise<void> { await this.mutate(null, async () => {
+  async finishRenames(): Promise<void> { await this.mutate(async () => {
     const ready = this.renames.ready(this.persistedImages, this.damage.files);
     await this.writeMany('images', ready.flatMap(id => this.images.get(id) ?? []));
     await this.renames.settle(ready, this.damage.files);
@@ -252,8 +255,7 @@ export class GraphStore {
   }
   /** Names for the records of a damaged file: what is held from before, and what cannot be read. */
   private namesIn(file: DamagedFile): string[] {
-    const imageName = (id: string) => baseName(this.images.get(id)?.path ?? 'unknown image');
-    const nameOf = (record: Stored) => 'path' in record ? baseName(record.path) : 'label' in record ? record.label : `${imageName(record.source.imageId)} — ${relationOf(record.properties) ?? 'related to'} · ${imageName(record.target.imageId)}`;
+    const nameOf = (record: Stored) => 'path' in record ? baseName(record.path) : 'label' in record ? record.label : this.nameOf(record);
     const shown = [...this.shownFrom(file)];
     if (file.problem === 'bytes') return shown.filter(record => JSON.stringify(record).includes('\uFFFD')).map(nameOf);
     return [...new Set([...(file.problem === 'records' ? shown.map(nameOf) : []), ...file.unread.flatMap(({raw}) => {
@@ -287,7 +289,7 @@ export class GraphStore {
 
   // ---- the catalog ------------------------------------------------------------------------
 
-  async refreshCatalog(): Promise<void> { await this.mutate(null, async () => { await this.followNotes(); await this.refreshCatalogInternal(true); }); }
+  async refreshCatalog(): Promise<void> { await this.mutate(async () => { await this.followNotes(); await this.refreshCatalogInternal(true); }); }
 
   /**
    * The whole-vault grid is derived, not stored: every thumbnail is one height, each is as
@@ -302,8 +304,18 @@ export class GraphStore {
     const catalogued = nextCatalog(paths, [...this.images.values()]);
     const changed = catalogued.filter(image => JSON.stringify(this.images.get(image.id)) !== JSON.stringify(image));
     this.images = new Map(catalogued.map(image => [image.id, image]));
-    if (persist) await this.writeMany('images', changed.filter(image => this.persistedImages.has(image.id) && !this.damage.file('images', image.id)));
+    if (persist) await this.writeGrid(changed.filter(image => this.persistedImages.has(image.id) && !this.damage.file('images', image.id)));
     if (changed.length) { this.snapshot = undefined; this.changed(); }
+  }
+
+  /**
+   * Nobody asked for this write, so it never takes back a place that a person gave a moment ago:
+   * another device, or this plugin before it was switched off and on. The file has the last word.
+   */
+  private async writeGrid(images: readonly ImageRecord[]): Promise<void> {
+    const filed = new Map<string, Stored | undefined>();
+    await this.shards.revise('images', new Map(images.map(image => [image.id, now => now && (image.pinned || (now as ImageRecord).pinned) ? become(entry('images', image.id, now, now).after, image) : image])), filed);
+    for (const [id, record] of filed) if (record) this.images.set(id, record as ImageRecord);
   }
 
   /**
@@ -314,15 +326,17 @@ export class GraphStore {
    * cannot clear is a trap, so clearing it is an action like any other — named, undoable, and
    * reachable from the menu.
    */
-  async unpinImages(ids?: Iterable<string>): Promise<number> { return this.mutate('return images to the grid', async () => {
+  async unpinImages(ids?: Iterable<string>): Promise<number> { return this.mutate(async () => {
     const wanted = ids ? new Set(ids) : null;
     const records = [...this.images.values()]
       .filter(image => image.pinned && (!wanted || wanted.has(image.id)))
       .map(image => { const released: ImageRecord = {...image}; delete released.pinned; return released; });
     if (!records.length) return 0;
     await this.assertSavable({images: records.map(record => record.id)});
-    await this.writeMany('images', records);
-    for (const record of records) this.putMemory('images', record);
+    await this.record('return images to the grid', records.map(record => entry('images', record.id, this.images.get(record.id), record)), async () => {
+      await this.writeMany('images', records);
+      for (const record of records) this.putMemory('images', record);
+    });
     await this.refreshCatalogInternal(true);
     return records.length;
   }); }
@@ -332,7 +346,7 @@ export class GraphStore {
    * written for an image that was never persisted: the grid is derived, so it is enough that
    * the sizes themselves are remembered.
    */
-  async applyPixelSizes(sizes: ReadonlyMap<string, PixelSize>): Promise<void> { await this.mutate(null, async () => {
+  async applyPixelSizes(sizes: ReadonlyMap<string, PixelSize>): Promise<void> { await this.mutate(async () => {
     let touched = false;
     for (const image of this.images.values()) {
       const size = sizes.get(image.path); if (!size) continue;
@@ -363,7 +377,7 @@ export class GraphStore {
    * a foreign region is not a reason to give a picture a note it never had. Web snapshots
    * also learn where they came from, once, and an owner's edit of that is kept.
    */
-  async syncAnnotationLinks(links: ReadonlyMap<string, readonly string[]>): Promise<void> { await this.mutate(null, async () => {
+  async syncAnnotationLinks(links: ReadonlyMap<string, readonly string[]>): Promise<void> { await this.mutate(async () => {
     for (const image of this.images.values()) {
       if (!image.metadataPath) continue;
       const file = this.app.vault.getAbstractFileByPath(image.metadataPath);
@@ -390,15 +404,17 @@ export class GraphStore {
    * connections with them when deleted, so only a foreign region can leave one behind: its
    * owner deleted it in their plugin, and this plugin was never told.
    */
-  async removeDanglingRegionEdges(): Promise<number> { return this.mutate('remove connections to deleted regions', async () => {
+  async removeDanglingRegionEdges(): Promise<number> { return this.mutate(async () => {
     // A region that is absent because its file is damaged has not been deleted.
     this.refuseWhileHidden(['images', 'regions'], 'a region in it would look deleted.');
     const dangling = [...this.edges.values()].filter(edge => [edge.source, edge.target].some(end => end.regionId && this.regionOf(end.regionId)?.imageId !== end.imageId));
     if (!dangling.length) return 0;
     await this.assertSavable({edges: dangling.map(edge => edge.id)});
     const touched = dangling.flatMap(edge => [edge.source.imageId, edge.target.imageId]);
-    try { for (const edge of dangling) { await this.writeDelete('edges', edge.id); this.note('edges', edge.id); this.edges.delete(edge.id); this.snapshot = undefined; } }
-    finally { this.changed(); }
+    await this.record('remove connections to deleted regions', dangling.map(edge => ({...entry('edges', edge.id, edge, undefined), loose: true})), async () => {
+      try { for (const edge of dangling) await this.erase('edges', edge.id); }
+      finally { this.changed(); }
+    });
     await this.syncLinksInternal(touched, dangling);
     return dangling.length;
   }); }
@@ -411,33 +427,38 @@ export class GraphStore {
    * second rectangle back from storage before it was ever saved: moving four images moved
    * only the first. One call, one notification, no interleaving.
    */
-  async upsertImages(images: readonly ImageRecord[]): Promise<void> { await this.mutate(images.length === 1 ? 'change an image' : `change ${images.length} images`, async () => {
+  async upsertImages(images: readonly ImageRecord[]): Promise<void> { await this.mutate(async () => {
     if (!images.length) return;
     const records: ImageRecord[] = [];
     for (const image of images) { validateRecord('images', image, true); records.push(clone(image)); }
     await this.assertSavable({images: records.map(record => record.id)});
-    await this.writeMany('images', records);
-    for (const record of records) this.putMemory('images', record);
+    const last = [...new Map(records.map(record => [record.id, record])).values()];
+    await this.record(images.length === 1 ? 'change an image' : `change ${images.length} images`, last.map(record => entry('images', record.id, this.images.get(record.id), record)), async () => {
+      await this.writeMany('images', last);
+      for (const record of last) this.putMemory('images', record);
+    });
     this.changed();
   }); }
   async upsertRegion(region: RegionRecord): Promise<void> { refuseForeign(region.id, this.foreign, region); await this.upsert('regions', region, this.regions.has(region.id) ? 'edit a region' : 'draw a region'); }
   async upsertEdge(edge: EdgeRecord): Promise<void> { await this.upsert('edges', edge, this.edges.has(edge.id) ? 'edit a connection' : 'make a connection'); }
-  async removeRegion(id: string): Promise<void> { refuseForeign(id, this.foreign); await this.mutate('delete a region', async () => {
+  async removeRegion(id: string): Promise<void> { refuseForeign(id, this.foreign); await this.mutate(async () => {
     if (!this.regions.has(id)) return;
     this.refuseWhileHidden(['edges'], 'a connection in it may end at this region.');
     const incident = [...this.edges.values()].filter(edge => edge.source.regionId === id || edge.target.regionId === id);
     const touched = incident.flatMap(edge => [edge.source.imageId, edge.target.imageId]);
     await this.assertSavable({regions: [id], edges: incident.map(edge => edge.id)});
-    try {
-      for (const edge of incident) { await this.writeDelete('edges', edge.id); this.note('edges', edge.id); this.edges.delete(edge.id); this.snapshot = undefined; }
-      await this.writeDelete('regions', id); this.note('regions', id); this.regions.delete(id); this.snapshot = undefined;
-    } finally { this.changed(); }
+    await this.record('delete a region', [...incident.map(edge => entry('edges', edge.id, edge, undefined)), entry('regions', id, this.regions.get(id), undefined)], async () => {
+      try {
+        for (const edge of incident) await this.erase('edges', edge.id);
+        await this.erase('regions', id);
+      } finally { this.changed(); }
+    });
     await this.syncLinksInternal(touched, incident);
   }); }
   async removeEdge(id: string): Promise<void> { await this.remove('edges', id, 'delete a connection'); }
 
   async ensureCompanion(imageId: string): Promise<TFile> {
-    return this.mutate(null, async () => { await this.assertSavable({notes: [imageId]}); return this.ensureCompanionInternal(imageId); });
+    return this.mutate(async () => { await this.assertSavable({notes: [imageId]}); return this.ensureCompanionInternal(imageId); });
   }
 
   async readMetadata(imageId: string): Promise<Properties> {
@@ -452,7 +473,7 @@ export class GraphStore {
   }
 
   async writeMetadata(imageId: string, properties: Properties): Promise<void> {
-    await this.mutate(null, async () => {
+    await this.mutate(async () => {
       const image = this.images.get(imageId); if (!image) throw new Error(`Unknown image: ${imageId}`);
       const safe = parseProperties(properties, RESERVED_KEYS); await this.assertSavable({notes: [imageId]}); const file = await this.ensureCompanionInternal(imageId);
       await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
@@ -464,7 +485,7 @@ export class GraphStore {
     });
   }
 
-  async renamePath(oldPath: string, newPath: string): Promise<void> { await this.mutate(null, async () => {
+  async renamePath(oldPath: string, newPath: string): Promise<void> { await this.mutate(async () => {
     if (oldPath === newPath) return;
     const replace = (path: string) => renamed(path, oldPath, newPath);
     const updates = [...this.images.values()].map(image => ({image, path: replace(image.path), metadataPath: image.metadataPath ? replace(image.metadataPath) : undefined})).filter(item => item.path !== item.image.path || item.metadataPath !== item.image.metadataPath);
@@ -493,14 +514,14 @@ export class GraphStore {
     return file.extension === 'md' && typeof this.app.metadataCache.getFileCache(file)?.frontmatter?.image_graph_id === 'string';
   }
 
-  async flush(): Promise<void> { await this.queue; }
+  async flush(): Promise<void> { await this.queue; await this.history.flush(); }
 
   private noteMoved(image: ImageRecord): void { this.oldNotes.set(companionPath(image).replace(/\.md$/, ''), image.id); }
 
   /** After a load, give the notes the links they lack. See `syncLinksInternal`. */
-  async syncCompanionLinks(): Promise<void> { await this.mutate(null, () => this.syncLinksInternal(undefined, [], 'add')); }
+  async syncCompanionLinks(): Promise<void> { await this.mutate(() => this.syncLinksInternal(undefined, [], 'add')); }
 
-  private async upsert(kind: 'regions' | 'edges', record: Stored, label: string): Promise<void> { await this.mutate(label, async () => {
+  private async upsert(kind: 'regions' | 'edges', record: Stored, label: string): Promise<void> { await this.mutate(async () => {
     validateRecord(kind, record, true); record = clone(record);
     if (kind === 'edges') { const edge = record as EdgeRecord; for (const endpoint of [edge.source, edge.target]) if (endpoint.regionId && this.regionOf(endpoint.regionId)?.imageId !== endpoint.imageId) { this.refuseWhileHidden(['regions'], 'the region at one end of this connection may be in it.'); throw new Error('The connection refers to an unknown region.'); } }
     const ends = kind === 'regions' ? [(record as RegionRecord).imageId] : endsOf(record as EdgeRecord), before = this.edges.get(record.id);
@@ -508,14 +529,15 @@ export class GraphStore {
     await this.assertSavable({[kind]: [record.id], notes: ends});
     if (kind === 'regions') await this.ensureCompanionInternal((record as RegionRecord).imageId);
     if (kind === 'edges') { const edge = record as EdgeRecord; await this.ensureCompanionInternal(edge.source.imageId); await this.ensureCompanionInternal(edge.target.imageId); }
-    await this.writeOne(kind, record); this.putMemory(kind, record); this.changed();
+    await this.record(label, [entry(kind, record.id, this.map(kind).get(record.id), record)], async () => { await this.writeOne(kind, record); this.putMemory(kind, record); });
+    this.changed();
     if (kind === 'edges') { const edge = record as EdgeRecord; await this.syncLinksInternal([edge.source.imageId, edge.target.imageId], before ? [before] : []); }
   }); }
-  private async remove(kind: Kind, id: string, label: string): Promise<void> { await this.mutate(label, async () => {
-    const map = this.map(kind); if (!map.has(id)) return;
+  private async remove(kind: Kind, id: string, label: string): Promise<void> { await this.mutate(async () => {
+    const before = this.map(kind).get(id); if (!before) return;
     await this.assertSavable({[kind]: [id]});
     const edge = kind === 'edges' ? this.edges.get(id) : undefined;
-    await this.writeDelete(kind, id); this.note(kind, id); map.delete(id); this.snapshot = undefined; this.changed();
+    await this.record(label, [entry(kind, id, before, undefined)], () => this.erase(kind, id)); this.changed();
     if (edge) await this.syncLinksInternal([edge.source.imageId, edge.target.imageId], [edge]);
   }); }
   /** Write records and remember that each image now exists on disk. */
@@ -525,7 +547,7 @@ export class GraphStore {
     await this.shards.write(kind, records);
     if (kind === 'images') for (const record of records) this.persistedImages.add(record.id);
   }
-  private async writeDelete(kind: Kind, id: string): Promise<void> { await this.shards.remove(kind, id); }
+  private async erase(kind: Kind, id: string): Promise<void> { await this.shards.remove(kind, id); this.map(kind).delete(id); this.snapshot = undefined; }
   private async ensureCompanionInternal(imageId: string): Promise<TFile> {
     const image = this.images.get(imageId); if (!image) throw new Error(`Unknown image: ${imageId}`);
     if (this.needsRecord(imageId)) this.refuseImage(imageId);
@@ -636,8 +658,11 @@ export class GraphStore {
    * at one. `syncCompanionLinks` then rebuilds the plugin's own `connections` links from the
    * records, which is what makes this safe whether or not the owner has Obsidian's link
    * updating switched on.
+   *
+   * It is not a step in the history. Nobody asked for it, and an undo would put back the record
+   * of the note's place without putting back the note.
    */
-  async migrateCompanions(): Promise<number> { return this.mutate('rename companion notes', async () => {
+  async migrateCompanions(): Promise<number> { return this.mutate(async () => {
     // Only the old root. A note under NOTES_ROOT already has its name, and a name is set once:
     // until 2026-09-27 this also renamed those, so a note took a new name whenever the rule's
     // answer changed (Image Annotation forgetting a source note turned an article's name into a
@@ -655,7 +680,6 @@ export class GraphStore {
         await this.app.fileManager.renameFile(from, to);
         this.noteMoved(image);
         const updated = {...image, metadataPath: to};
-        this.note('images', image.id, updated);
         this.images.set(image.id, updated);
         await this.writeOne('images', updated);
         moved++;
@@ -666,57 +690,197 @@ export class GraphStore {
   }); }
 
   private map(kind: Kind): Map<string, Stored> { return kind === 'images' ? this.images : kind === 'regions' ? this.regions : this.edges; }
-  private putMemory(kind: Kind, record: Stored): void { validateRecord(kind, record); this.note(kind, record.id, record); this.map(kind).set(record.id, record); this.snapshot = undefined; }
-  /**
-   * Remember one record on both sides of a change. Called from the two places memory changes
-   * — `putMemory` and each `delete` — so a mutation added later is recorded without anybody
-   * remembering to record it. The derived whole-vault layout goes around both and is
-   * therefore never in the history, which is right: nobody asked for it.
-   */
-  private note(kind: Kind, id: string, after?: Stored): void {
-    if (!this.journal) return;
-    const before = this.map(kind).get(id);
-    this.journal.push({kind, id, before: before ? clone(before) : undefined, after: after ? clone(after) : undefined});
-  }
-  private async mutate<T>(label: string | null, fn: () => Promise<T>): Promise<T> { return this.enqueue(async () => {
+  private putMemory(kind: Kind, record: Stored): void { validateRecord(kind, record); this.map(kind).set(record.id, record); this.snapshot = undefined; }
+  private async mutate<T>(fn: () => Promise<T>): Promise<T> { return this.enqueue(async () => {
     if (!this.loaded) throw new Error('GraphStore.load() must be awaited before mutation');
-    const outer = this.journal;
-    this.journal = label === null ? null : [];
-    try {
-      const result = await fn();
-      const entries = this.journal;
-      if (label !== null && entries?.length) this.history.push({label, entries});
-      return result;
-    } finally { this.journal = outer; }
+    return fn();
   }); }
 
-  /** Undo or redo one step, and name what moved. Nothing to do returns null. */
-  async undo(): Promise<string | null> { return this.travel('undo'); }
-  async redo(): Promise<string | null> { return this.travel('redo'); }
-  historyLabels(): {undo: string | null; redo: string | null} { return this.history.labels; }
-  private async travel(direction: 'undo' | 'redo'): Promise<string | null> { return this.mutate(null, async () => {
-    const step = this.history.peek(direction);
-    if (!step) return null;
-    const touched: string[] = [], plan = this.history.plan(step, direction), gone: EdgeRecord[] = [];
-    // Refused whole, before the step leaves the history, so it can be taken after the repair.
-    if (plan.some(item => item.kind === 'regions' && !item.record)) this.refuseWhileHidden(['edges'], 'a connection in it may end at this region.');
-    const ids = (kind: Kind) => plan.filter(item => item.kind === kind).map(item => item.id);
-    await this.assertSavable({images: ids('images'), regions: ids('regions'), edges: ids('edges')});
-    if (direction === 'undo') this.history.undo(); else this.history.redo();
-    for (const item of plan) {
-      const now = item.kind === 'edges' ? this.edges.get(item.id) : undefined;
-      if (now) gone.push(now);
-      if (item.record) { await this.writeOne(item.kind, item.record); this.map(item.kind).set(item.id, clone(item.record)); }
-      else { await this.writeDelete(item.kind, item.id); this.map(item.kind).delete(item.id); }
+  // ---- undo -------------------------------------------------------------------------------
+
+  /**
+   * Make one change a person asked for, as one step they can take back. Every record it touches
+   * is in `entries`, on both sides, and the step is kept before the first of them is written. A
+   * `write` that fails, or an app that stops, leaves the step unfinished, and the records then
+   * say how far it came. The derived whole-vault layout does not come through here: nobody asked
+   * for it.
+   */
+  private async record(label: string, entries: readonly Entry[], write: () => Promise<void>): Promise<void> {
+    if (entries.every(item => JSON.stringify(item.before) === JSON.stringify(item.after))) { await write(); return; }
+    await this.history.open(); this.settleHistory();
+    const step = await this.history.begin(label, entries);
+    try { await write(); } catch (error) { await this.reread(entries); throw error; }
+    await this.history.finish(step, this.look);
+  }
+
+  /** After a write that failed half way, take these records from their files: memory still has them as they were. */
+  private async reread(entries: readonly Entry[]): Promise<void> {
+    try {
+      const {damaged, ...stored} = await this.shards.readAll(), files = new Damage(damaged);
+      for (const {kind, id} of entries) {
+        if (files.file(kind, id)) continue;
+        const filed = (stored[kind] as Stored[]).find(record => record.id === id);
+        if (filed) this.map(kind).set(id, filed); else if (kind !== 'images') this.map(kind).delete(id);
+      }
+      this.snapshot = undefined; this.changed();
+    } catch (error) { console.warn('Image Graph save:', error); }
+  }
+
+  /** Read the steps of earlier sessions. A history that cannot be read never stops the graph. */
+  async openHistory(): Promise<void> { await this.history.open(); }
+  /** The steps as the device has them now. A data file that changed can be the end of a save the plugin was switched off in. */
+  async rereadHistory(): Promise<void> { await this.enqueue(() => this.history.catchUp()); }
+  private settleHistory(): void { this.history.settle(this.look, step => !!entriesOf(step)?.every(item => !this.damage.file(item.kind, item.id))); }
+  async closeHistory(): Promise<void> { await this.flush(); await this.history.close(); }
+
+  /** The step the next press takes, as a person reads about it before they press. */
+  nextStep(direction: Direction): StepView | null {
+    const next = this.next(direction);
+    return next ? this.view(next, direction) : null;
+  }
+  private next(direction: Direction, after?: Step): {step: Step; refused?: string} | null { return this.history.next(direction, this.look, step => this.refusal(step, direction)?.message, after); }
+  private view({step, refused}: {step: Step; refused?: string}, direction: Direction): StepView {
+    return {id: step.id, label: step.label, what: this.whatOf(step), when: describeWhen(direction === 'undo' ? step.at : step.when, this.now()), asks: refused === undefined && this.history.asks(step), ...(refused === undefined ? {} : {refused})};
+  }
+  historyLabels(): {undo: string | null; redo: string | null} { return {undo: this.nextStep('undo')?.label ?? null, redo: this.nextStep('redo')?.label ?? null}; }
+
+  /**
+   * Undo or redo one step, and name what moved. Nothing to do returns null. `id` is the step the
+   * person was shown; another one is never taken in its place.
+   *
+   * The data files are read again first. A change that a sync has written can be seconds from
+   * being read, and a step that looks free in memory can have become part of somebody's work.
+   *
+   * It is refused whole when anything it touches is not as the step left it. A refused step stays
+   * where it is. The person is told once, and the next press takes the step before it.
+   */
+  async undo(id?: number): Promise<string | null> { return (await this.press('undo', {id, agreed: true}))?.step.label ?? null; }
+  async redo(id?: number): Promise<string | null> { return (await this.press('redo', {id, agreed: true}))?.step.label ?? null; }
+  /** One press. A step the person can have forgotten is not taken without `agreed`: it comes back with `taken` false, to be asked about. */
+  async press(direction: Direction, {id, agreed = false}: {id?: number; agreed?: boolean} = {}): Promise<{step: StepView; taken: boolean} | null> { return this.mutate(async () => {
+    await this.history.catchUp();
+    if (!await this.allListed()) throw new Error(`Not ${direction === 'undo' ? 'undone' : 'redone'}: a data file has just arrived and cannot be read yet. Nothing was changed. Try again.`);
+    await this.readData(); this.settleHistory();
+    const next = this.next(direction);
+    if (id !== undefined && next?.step.id !== id) throw new Error(`The graph changed before the ${direction} began, so nothing was changed. Try again.`);
+    if (!next) return null;
+    const {step} = next, view = this.view(next, direction);
+    if (view.asks) { if (!agreed) return {step: view, taken: false}; this.history.agree(step); }
+    try {
+      const refusal = this.refusal(step, direction);
+      if (refusal) throw refusal;
+      await this.take(step, direction);
+    } catch (error) {
+      if (!(error instanceof StepRefused || error instanceof DamagedFileError)) throw error;
+      this.history.tell(step);
+      const more = this.next(direction, step);
+      const why = error.message.replace(/^Not saved\. /, '');
+      throw new Error(`Not ${direction === 'undo' ? 'undone' : 'redone'}: ${step.label} (${this.whatOf(step)}), ${describeWhen(step.at, this.now())}. ${why} Nothing was changed.${more ? ` ${direction === 'undo' ? 'Undo' : 'Redo'} again to go past this step.` : ''}`);
     }
-    for (const entry of step.entries) if (entry.kind === 'edges') { const edge = (entry.before ?? entry.after) as EdgeRecord | undefined; if (edge) touched.push(edge.source.imageId, edge.target.imageId); }
-    this.snapshot = undefined; this.changed();
-    if (touched.length) await this.syncLinksInternal(touched, gone);
-    return step.label;
+    this.history.walked();
+    return {step: view, taken: true};
   }); }
+  /** Give Obsidian a moment to list a data file that has just been written. */
+  private async allListed(): Promise<boolean> {
+    for (let n = 0; n < 20; n++) { if (!await this.shards.arriving()) return true; await new Promise(done => window.setTimeout(done, 100)); }
+    return false;
+  }
+
+  /** Write one step. Each record is compared with its file inside the write, so a change that arrived meanwhile is seen. */
+  private async take(step: Step, direction: Direction): Promise<void> {
+    const entries = ordered(entriesOf(step) ?? [], direction), was = {state: step.state, moved: step.moved, when: step.when}, loose = interrupted(step);
+    const kinds = [...new Set(entries.map(item => item.kind))], written = new Map<Kind, Map<string, Stored | undefined>>(), gone: EdgeRecord[] = [];
+    const change = (item: Entry, way: Direction, either: boolean) => (filed: Stored | undefined): Stored | undefined => {
+      const {from, to} = sides(item, way);
+      // An image that was never saved has its place in the grid and no record in the file.
+      const now = filed ?? (item.kind === 'images' && !this.persistedImages.has(item.id) ? this.images.get(item.id) : undefined);
+      if (!same(item.kind, from, now) && !(either && same(item.kind, to, now))) throw new StepRefused(this.changedSince(item, now));
+      return become(to, now);
+    };
+    const write = async (kind: Kind, items: readonly Entry[], way: Direction, either: boolean, done: Map<string, Stored | undefined>) => this.shards.revise(kind, new Map(items.map(item => [item.id, change(item, way, either)])), done);
+    this.history.mark(step, direction === 'undo' ? 'undoing' : 'redoing');
+    // Kept before the first record is written, so that a stop in the middle is seen after a start.
+    await this.history.flush();
+    try {
+      for (const kind of kinds) { const done = new Map<string, Stored | undefined>(); written.set(kind, done); await write(kind, entries.filter(item => item.kind === kind), direction, loose, done); }
+    } catch (error) {
+      // Half a step is worse than none. What was written goes back, unless it has changed again.
+      try {
+        for (const [kind, done] of [...written].reverse()) await write(kind, entries.filter(item => item.kind === kind && done.has(item.id)), direction === 'undo' ? 'redo' : 'undo', false, new Map());
+        this.history.restore(step, was);
+      } catch (failure) { console.warn('Image Graph undo:', failure); await this.reread(entries); }
+      throw error;
+    }
+    for (const [kind, done] of written) for (const [id, record] of done) {
+      const now = kind === 'edges' ? this.edges.get(id) : undefined;
+      if (now) gone.push(now);
+      // An image follows its file in memory before its record does, so only its place is taken from here.
+      const held = kind === 'images' ? this.images.get(id) : undefined, side = held ? entries.find(item => item.kind === kind && item.id === id) : undefined;
+      if (record) { this.map(kind).set(id, clone(side ? become(sides(side, direction).to, held)! : record)); if (kind === 'images') this.persistedImages.add(id); }
+      else { this.map(kind).delete(id); if (kind === 'images') this.persistedImages.delete(id); }
+    }
+    this.history.mark(step, direction === 'undo' ? 'undone' : 'done');
+    this.snapshot = undefined; this.changed();
+    const touched = entries.flatMap(item => item.kind === 'edges' ? [item.before, item.after].flatMap(side => side ? endsOf(side as EdgeRecord) : []) : []);
+    if (touched.length) await this.syncLinksInternal(touched, gone);
+  }
+
+  private readonly look: Look = (kind, id) => this.map(kind).get(id);
+
+  /** Why a step cannot be taken as the graph is now, or nothing when it can. In doubt it cannot. */
+  private refusal(step: Step, direction: Direction): Error | undefined {
+    const entries = entriesOf(step), either = interrupted(step);
+    if (!entries) return new StepRefused('This step of the undo history cannot be read.');
+    const plan = new Map(entries.map(item => [`${item.kind} ${item.id}`, sides(item, direction).to]));
+    const imageThere = (id: string) => { const image = this.images.get(id); return image ? !image.missing : plan.get(`images ${id}`) !== undefined; };
+    try {
+      if (entries.some(item => item.kind === 'regions' && !sides(item, direction).to)) this.refuseWhileHidden(['edges'], 'a connection in it may end at this region.');
+      for (const item of entries) {
+        const {from, to} = sides(item, direction), now = this.look(item.kind, item.id), file = this.damage.file(item.kind, item.id);
+        if (file) throw new DamagedFileError(file);
+        if (item.kind === 'images') { if (now && !imageThere(item.id)) return new StepRefused(`The image “${this.imageName(item.id)}” is not in the vault any more.`); }
+        else if (to) {
+          const ends = item.kind === 'regions' ? [{imageId: (to as RegionRecord).imageId}] : [(to as EdgeRecord).source, (to as EdgeRecord).target];
+          for (const end of ends as Array<{imageId: string; regionId?: string}>) {
+            if (!imageThere(end.imageId)) return new StepRefused(this.images.has(end.imageId) ? `The image “${this.imageName(end.imageId)}” is not in the vault any more.` : 'An image it needs is not in the graph any more.');
+            if (!end.regionId || item.loose) continue;
+            const region = plan.get(`regions ${end.regionId}`) ?? this.regionOf(end.regionId);
+            if ((region as RegionRecord | undefined)?.imageId !== end.imageId) return new StepRefused('A region at one end of this connection is not there any more.');
+          }
+        } else if (item.kind === 'regions' && [...this.edges.values()].some(edge => [edge.source, edge.target].some(end => end.regionId === item.id) && !plan.has(`edges ${edge.id}`))) {
+          return new StepRefused('A connection made since then ends at this region.');
+        }
+        if (!same(item.kind, from, now) && !(either && same(item.kind, to, now))) return new StepRefused(this.changedSince(item, now));
+      }
+    } catch (error) { if (error instanceof DamagedFileError) return error; throw error; }
+    return undefined;
+  }
+  private changedSince(item: Entry, now: Stored | undefined): string {
+    const noun = {images: 'image', regions: 'region', edges: 'connection'}[item.kind], name = this.nameOf((now ?? item.after ?? item.before) as Stored, item.id);
+    return now ? `The ${noun} “${name}” is not as this step left it. Something else changed it since then.` : `The ${noun} “${name}” is not in the graph any more.`;
+  }
+
+  /** The things a step touched, by name. */
+  private whatOf(step: Step): string {
+    const entries = entriesOf(step);
+    if (!entries) return 'cannot be read';
+    const named = (list: readonly Entry[]) => { const first = list[0], name = this.nameOf((first.after ?? first.before) as Stored, first.id); return list.length === 1 ? name : `${name} and ${(list.length - 1).toLocaleString()} more`; };
+    const regions = entries.filter(item => item.kind === 'regions'), edges = entries.filter(item => item.kind === 'edges');
+    if (!regions.length) return named(entries);
+    return `${named(regions)}${edges.length ? ` with ${edges.length === 1 ? 'its connection' : `its ${edges.length} connections`}` : ''}`;
+  }
+  private imageName(id: string): string { return baseName(this.images.get(id)?.path ?? 'unknown image'); }
+  private nameOf(record: Stored, id = record.id): string {
+    if ('source' in record) return `${this.imageName(record.source.imageId)} — ${relationOf(record.properties) ?? 'related to'} · ${this.imageName(record.target.imageId)}`;
+    return 'label' in record ? `${record.label || 'Region'} on ${this.imageName(record.imageId)}` : this.imageName(id);
+  }
+
   private enqueue<T>(fn: () => Promise<T>): Promise<T> { const result = this.queue.then(fn, fn); this.queue = result.then(() => undefined, () => undefined); return result; }
   private async ensureFolder(path: string): Promise<void> { await ensureFolder(this.app, path); }
 }
+
+/** A step that cannot be taken as the graph is now. */
+class StepRefused extends Error {}
 
 /** Keep what an earlier reading had of a file that can no longer be read. The file's own answer wins. */
 function keepHeld<T extends Stored>(damage: Damage, kind: Kind, held: ReadonlyMap<string, T>, read: Map<string, T>, stored: (id: string) => boolean = () => true): void {

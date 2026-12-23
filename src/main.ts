@@ -1,4 +1,4 @@
-import {MarkdownRenderChild, Plugin, Notice, TFile, TFolder, parseYaml, type TAbstractFile, normalizePath} from 'obsidian';
+import {MarkdownRenderChild, Plugin, Notice, TFile, TFolder, type TAbstractFile, normalizePath} from 'obsidian';
 import {GraphStore} from './store';
 import {ImageGraphView, VIEW_TYPE} from './view';
 import {GraphExporter} from './export';
@@ -7,6 +7,9 @@ import {OverviewAtlas} from './overview';
 import {SizeIndex} from './sizes';
 import {Jobs} from './jobs';
 import {DamageModal} from './damage-modal';
+import {UndoModal} from './undo-modal';
+import {DeviceShelf} from './undo-shelf';
+import type {Direction} from './history';
 import {renderEmbed, type EmbedHost} from './embed';
 import {EXTRACTED_ROOT, NOTES_ROOT, OLD_NOTES_ROOT, annotationLinks, regionNoteLink} from './links';
 import {DATA_ROOT, EXPORTS_ROOT, THUMBNAILS_ROOT, ensureFolder} from './folders';
@@ -29,7 +32,6 @@ import {mirrorInExplorer} from './explorer';
 import {isCatalogImage, stableId} from './catalog';
 import {extractionPath, findExtractionPosition, regionCrop} from './extraction';
 import {detached} from './dom';
-import {overlaps} from './geometry';
 import {type GraphHost, type ImageRecord, type RegionRecord, type EdgeRecord, type Properties, type ViewFrame} from './types';
 
 /** One answer to what is an image: the catalog's. A TIFF the catalog held was refused here until 2026-09-21. */
@@ -49,6 +51,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  private jobTimer:number|undefined;
  private alive=true;
  private refreshTimer:number|undefined;
+ /** When the oldest change waiting to be read was noticed. */
+ private waitingSince:number|undefined;
  private reloadData=false;
  private refreshImages=false;
  private reloadAnnotations=false;
@@ -62,10 +66,17 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  private tellTimer:number|undefined;
  private damageNotice:Notice|null=null;
  private window!:Window;
+ /** Settles when the graph has been read from a vault that Obsidian has listed. Until then every picture looks gone. */
+ private ready:()=>void=()=>{};
+ private readonly started=new Promise<void>(done=>{this.ready=done;});
+ private travels:Promise<unknown>=Promise.resolve();
+ /** Counts the questions asked. A press made before an answer was not made with that answer in mind. */
+ private questions=0;
+ private question:UndoModal|null=null;
 
  async onload(){
   this.window=this.app.workspace.containerEl.ownerDocument.defaultView??window;
-  this.store=new GraphStore(this.app,()=>this.changed());
+  this.store=new GraphStore(this.app,()=>this.changed(),new DeviceShelf(this.app,this.window.indexedDB),message=>new Notice(`Image Graph: ${message}`,12000));
   this.exporter=new GraphExporter(this.app);
   this.thumbnails=new ThumbnailCache(this.app,this.app.workspace.containerEl.ownerDocument);
   /* Progress is not a change to the graph. Sending it down the data channel ran a full
@@ -74,6 +85,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    * Obsidian's main thread never came back. Its own channel, and delivered late. */
   this.jobs=new Jobs(()=>this.notifyJobs());
   this.overviewCache=new OverviewAtlas(this.app,this.app.workspace.containerEl.ownerDocument,this.jobs);
+  // Not awaited: the graph opens whether or not the undo history does.
+  void this.store.openHistory();
   await this.store.load();
   // Built after the store is loaded: it reports sizes as soon as it has read them, and a
   // mutation before load() is a refusal.
@@ -83,8 +96,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   /* On an app start Obsidian loads plugins before it has listed the vault, so the load above
    * found no files and every repair after it had nothing to do. The graph is read when the list
    * is whole. A plugin switched on or updated later finds the list ready. */
-  if(this.app.workspace.layoutReady){await this.syncAnnotations();await this.reconcile('enabled');}
-  else this.app.workspace.onLayoutReady(()=>this.run(async()=>{if(this.alive)await this.readAgain('started');}));
+  if(this.app.workspace.layoutReady){await this.syncAnnotations();await this.reconcile('started');this.ready();}
+  else this.app.workspace.onLayoutReady(()=>this.run(async()=>{try{if(this.alive)await this.readAgain('started');}finally{this.ready();}}));
   this.registerView(VIEW_TYPE,leaf=>new ImageGraphView(leaf,this));
   /* A neighbourhood inside a note. The block is the owner's text: it is read, never written
    * back. One still render per block, because six blocks must not be six render loops. */
@@ -126,9 +139,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.registerEvent(this.app.vault.on('delete',file=>this.scheduleRefresh(file)));
   this.registerEvent(this.app.vault.on('modify',file=>{if(isImage(file.path)){this.thumbnails.invalidate(file.path);this.overviewCache.invalidate(file.path);}this.scheduleRefresh(file);}));
   this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{this.thumbnails.invalidate(oldPath);await this.store.renamePath(oldPath,file.path);if([oldPath,file.path].some(path=>path===DATA_ROOT||path.startsWith(`${DATA_ROOT}/`))){this.reloadData=true;this.refreshSoon();}if(isImage(oldPath)||isImage(file.path)||file instanceof TFolder)await this.store.refreshCatalog();this.changed();})));
-  this.register(()=>{this.alive=false;for(const timer of [this.refreshTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.thumbnails.dispose();this.overviewCache.dispose();this.sizes?.dispose();this.jobs?.dispose();this.listeners.clear();});
+  this.register(()=>{this.alive=false;this.question?.close();for(const timer of [this.refreshTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.thumbnails.dispose();this.overviewCache.dispose();this.sizes?.dispose();this.jobs?.dispose();this.listeners.clear();});
  }
- onunload(){void this.store?.flush().catch(error=>console.error('Image Graph save:',error));}
+ onunload(){void this.store?.closeHistory().catch(error=>console.error('Image Graph save:',error));}
  private scheduleRefresh(file:TAbstractFile){
   // Until then these are the vault being listed, one event for each file it already had.
   if(!this.app.workspace.layoutReady)return;
@@ -141,9 +154,11 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.refreshSoon();
  }
  private refreshSoon(){
-  this.window.clearTimeout(this.refreshTimer);this.refreshTimer=this.window.setTimeout(()=>this.run(async()=>{await this.store.flush();const reload=this.reloadData,refresh=this.refreshImages,annotations=this.reloadAnnotations;this.reloadData=false;this.refreshImages=false;this.reloadAnnotations=false;if(reload)await this.store.load();else if(refresh)await this.store.refreshCatalog();if(reload||refresh)this.sizes?.republish();
+  // A sync that writes file after file must not put the reading off for as long as it runs.
+  const now=this.window.performance.now();this.waitingSince??=now;
+  this.window.clearTimeout(this.refreshTimer);this.refreshTimer=this.window.setTimeout(()=>this.run(async()=>{this.waitingSince=undefined;await this.store.flush();const reload=this.reloadData,refresh=this.refreshImages,annotations=this.reloadAnnotations;this.reloadData=false;this.refreshImages=false;this.reloadAnnotations=false;if(reload){await this.store.load();await this.store.rereadHistory();}else if(refresh)await this.store.refreshCatalog();if(reload||refresh)this.sizes?.republish();
    // A new picture can be the one a foreign region was waiting for, so the catalog refresh re-reads the index too.
-   if(reload||refresh||annotations)await this.syncAnnotations();if(reload)await this.reconcile('reloaded');if(this.alive)this.changed();}),350);
+   if(reload||refresh||annotations)await this.syncAnnotations();if(reload)await this.reconcile('reloaded');if(this.alive)this.changed();}),Math.max(0,Math.min(350,this.waitingSince+1000-now)));
  }
  /**
   * After a load: say what is damaged, and bring notes and derived records in line with the graph.
@@ -152,16 +167,12 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   * of them is unread, and runs when the last damaged file can be read again. It takes nothing
   * away: a file that is absent can still be on its way. None of it is needed to open the graph,
   * so a failure is reported and never stops the plugin loading.
-  *
-  * Connections for old extractions are made only when the plugin is switched on or updated. On
-  * every start it would draw again the ones the owner deleted.
   */
- private async reconcile(when:'enabled'|'started'|'reloaded'){
+ private async reconcile(when:'started'|'reloaded'){
   const {files,signature}=this.store.damageState(),before=this.knownDamage;this.knownDamage=signature;
   try{
    await this.store.finishRenames();
    if(!files.length&&(when!=='reloaded'||before)){
-    if(when==='enabled')await this.backfillExtractionEdges();
     const renamed=await this.store.migrateCompanions();
     if(renamed)new Notice(`Image Graph: ${renamed.toLocaleString()} companion note${renamed===1?'':'s'} renamed after ${renamed===1?'its image':'their images'}, under ${NOTES_ROOT}.`,8000);
     await this.store.syncCompanionLinks();
@@ -224,9 +235,34 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  async updateImage(image:ImageRecord){await this.store.upsertImage(image);}
  async updateImages(images:readonly ImageRecord[]){await this.store.upsertImages(images);}
  async unpinImages(ids?:readonly string[]){return this.store.unpinImages(ids);}
- async undo(){const label=await this.store.undo();new Notice(label?`Undid: ${label}.`:'Nothing to undo.');}
- async redo(){const label=await this.store.redo();new Notice(label?`Redid: ${label}.`:'Nothing to redo.');}
- historyLabels(){return this.store.historyLabels();}
+ undo(id?:number){return this.travel('undo',id);}
+ redo(id?:number){return this.travel('redo',id);}
+ nextStep(direction:Direction){return this.store.nextStep(direction);}
+ /** One press, one step, in the order of the presses. Each is shown what the one before it left. */
+ private travel(direction:Direction,id?:number){
+  const questions=this.questions,turn=this.travels.then(async()=>{if(this.alive&&questions===this.questions)await this.step(direction,id);});
+  this.travels=turn.catch(()=>undefined);return turn;
+ }
+ private async step(direction:Direction,id?:number){
+  await this.started;
+  // The index of the other plugin can also have changed a moment ago, and a connection can end at a region of it.
+  if(this.reloadAnnotations)await this.syncAnnotations();
+  let pressed;
+  try{
+   pressed=await this.store.press(direction,{id});
+   if(pressed&&!pressed.taken){
+    const {step}=pressed;
+    this.questions++;
+    const yes=await new Promise<boolean>(answer=>{this.question=new UndoModal(this.app,step,direction,answer);this.question.open();});
+    this.questions++;this.question=null;
+    if(!yes||!this.alive)return;
+    pressed=await this.store.press(direction,{id:step.id,agreed:true});
+   }
+  }finally{this.sizes?.republish();}// It reads the store again, and that forgets the widths.
+  if(!pressed){new Notice(`Nothing to ${direction}.`);return;}
+  const {step}=pressed;
+  new Notice(`${direction==='undo'?'Undid':'Redid'}: ${step.label} (${step.what})${step.when==='just now'?'':direction==='undo'?`, made ${step.when}`:`, undone ${step.when}`}.`);
+ }
  async saveRegion(region:RegionRecord){await this.store.upsertRegion(region);}
  async deleteRegion(id:string){await this.store.removeRegion(id);}
  async saveEdge(edge:EdgeRecord){await this.store.upsertEdge(edge);}
@@ -321,22 +357,5 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  private async ensureExtractionEdge(extracted:ImageRecord,parent:ImageRecord,region:RegionRecord){
   const id=extractionEdgeId(extracted.id,region.id),existing=this.getSnapshot().edges.find(edge=>edge.id===id);if(existing)return;
   await this.saveEdge({id,source:{imageId:extracted.id},target:{imageId:parent.id,regionId:region.id},direction:'forward',properties:{relation:'derived from'}});
- }
-
- private async backfillExtractionEdges(){
-  const snapshot=this.getSnapshot(),regions=new Map(snapshot.regions.map(region=>[region.id,region]));
-  for(const extracted of snapshot.images){
-   if(!extracted.path.startsWith(`${EXTRACTED_ROOT}/`)||!extracted.metadataPath)continue;
-   const companion=this.app.vault.getAbstractFileByPath(extracted.metadataPath);if(!(companion instanceof TFile))continue;
-   let frontmatter:unknown;try{const text=await this.app.vault.read(companion),match=text.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\s*\r?\n|$)/);frontmatter=match?parseYaml(match[1]):undefined;}catch{continue;}
-   if(!frontmatter||typeof frontmatter!=='object'||(frontmatter as Record<string,unknown>).image_graph_id!==extracted.id)continue;
-   const metadata=await this.readMetadata(extracted.id),regionId=typeof metadata.source_region==='string'?metadata.source_region:undefined,region=regionId?regions.get(regionId):undefined;
-   if(!region)continue;const parent=snapshot.images.find(image=>image.id===region.imageId);if(!parent)continue;
-   const edgeId=extractionEdgeId(extracted.id,region.id);if(snapshot.edges.some(edge=>edge.id===edgeId))continue;
-   const images=this.getSnapshot().images;
-   const covered=images.some(other=>other.id!==extracted.id&&!other.missing&&overlaps(extracted,other));
-   if(covered){const position=findExtractionPosition(images,parent,extracted.width,extracted.height,extracted.id);await this.updateImage({...extracted,...position,pinned:true});}
-   await this.ensureExtractionEdge(extracted,parent,region);
-  }
  }
 }

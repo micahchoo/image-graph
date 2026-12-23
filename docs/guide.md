@@ -116,10 +116,30 @@ The picture is still: to move, zoom, or edit anything, open the workspace.
 
 `Ctrl` or `⌘` with `Z` undoes the last change to the graph: a move, a region, a connection, or a deletion.
 Add Shift to do it again.
-The Actions menu names what it will undo.
+The Actions menu names what the next undo takes back, when you made the change, and on which image, region or connection.
 
-Undo covers the graph, not your notes.
-A caption or a property you write in a companion note is part of that note, and the editor undoes it.
+You can still undo after you restart Obsidian, after the plugin is updated, and after a phone closes the app.
+Before it undoes a change from before the restart, or from more than an hour ago, the graph shows the change and asks.
+One answer covers the other changes made in the same hour, while you continue to undo.
+
+An undo is refused when something else changed the same image, region or connection since then: another device, an edit by hand, or a backup.
+The graph reads the data files again before each undo, so a change that a sync has already written to this device counts too.
+The message gives the reason, and nothing is changed.
+If there is an older step, undo again to go past the refused one. The refused step stays, and works when the cause is gone.
+If you renamed an image, the undo moves the image back and keeps the new name.
+
+Undo keeps the last 50 changes, or fewer when they are very large (8 MB together).
+They are stored on this device, outside the vault, so they do not sync. Each device undoes only its own changes.
+If you move the vault folder or add the vault to Obsidian again, undo starts empty.
+The history stays on the device when you remove the plugin.
+
+You cannot undo these:
+
+- Text and properties in companion notes. The note editor and File recovery cover them.
+- The companion note that a first region or connection makes. It stays, and it can hold your text.
+- The image file made by **Create image from region**. You can undo its connection and its place in the graph. Delete the file yourself.
+- Exports, note blocks and repairs of damaged data files. A repair saves an exact copy first.
+- Changes the plugin makes by itself, such as new names for old companion notes.
 
 ## Without the plugin
 

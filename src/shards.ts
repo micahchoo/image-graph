@@ -88,6 +88,16 @@ export class ShardStore {
  }
 
  /**
+  * Whether the folder holds a data file that Obsidian has not listed yet, as when a sync has just
+  * written it. What it says is not in any reading until then.
+  */
+ async arriving(): Promise<boolean> {
+  const {vault} = this.app;
+  if (!vault.getAbstractFileByPath(DATA_ROOT)) return false;
+  return (await vault.adapter.list(DATA_ROOT)).files.some(path => parseShardName(path) !== undefined && !vault.getAbstractFileByPath(path));
+ }
+
+ /**
   * Refuse, before anything is written, if any of these records cannot be saved as the files are
   * now. A change that touches several files is otherwise half made when the damaged one refuses.
   */
@@ -125,6 +135,30 @@ export class ShardStore {
   const file = this.app.vault.getAbstractFileByPath(path);
   if (!file || !isFile(file)) { this.refuseGone(kind, index); return; }
   await this.change(file, kind, index, reading => without(reading, kind, index, [id]));
+ }
+
+ /**
+  * Change records on the strength of what their file says at the moment of the write, one rewrite
+  * per file. Each function gets the record as it is and gives what it is to be, nothing for no
+  * record; one that throws leaves its file as it was. `done` fills as files are written, so the
+  * caller knows what to put back when a later file refuses.
+  */
+ async revise(kind: Kind, changes: ReadonlyMap<string, (now: Stored | undefined) => Stored | undefined>, done: Map<string, Stored | undefined>): Promise<void> {
+  if (!changes.size) return;
+  await ensureFolder(this.app, DATA_ROOT);
+  for (const [index, ids] of byShard(changes.keys())) {
+   const path = shardPath(kind, index), file = this.app.vault.getAbstractFileByPath(path);
+   let results: Array<[string, Stored | undefined]> = [];
+   const decide = (records: readonly Stored[]) => { const now = new Map(records.map(record => [record.id, record])); results = ids.map(id => [id, changes.get(id)!(now.get(id))]); return results.flatMap(([, record]) => record ?? []); };
+   if (file && isFile(file)) {
+    await this.change(file, kind, index, reading => { const kept = without(reading, kind, index, ids), raw = rawById(reading.items); return [...kept, ...decide(reading.records).map(record => asFiled(raw.get(record.id), record))]; });
+   } else {
+    this.refuseGone(kind, index);
+    const records = decide([]);
+    if (records.length) { await this.app.vault.create(path, serialise(kind, records)); this.known.add(path); }
+   }
+   for (const [id, record] of results) done.set(id, record);
+  }
  }
 
  private async read(file: TFile, kind: Kind, index: number): Promise<ShardReading> {

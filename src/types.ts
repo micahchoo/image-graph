@@ -1,6 +1,7 @@
 import type {TFile} from 'obsidian';
 import type {JobState} from './jobs';
 import type {DamageReport, RepairResult} from './damage';
+import type {StepView} from './history';
 
 /** Everything a companion note's frontmatter can hold. `properties.ts` is the only parser. */
 export type PropertyValue = string | number | boolean | null | PropertyValue[] | {[key: string]: PropertyValue};
@@ -40,7 +41,7 @@ export interface GraphData {
  subscribe(callback:()=>void):()=>void;
 }
 
-/** Changing it. Every one of these is a vault write, and every one is undoable. */
+/** Changing it. Every one of these is a vault write. Undo covers images, regions and connections, not `saveMetadata`: a note has its own. */
 export interface GraphEdits {
  updateImages(images:readonly ImageRecord[]):Promise<void>;
  unpinImages(ids?:readonly string[]):Promise<number>;
@@ -52,9 +53,11 @@ export interface GraphEdits {
  deleteEdge(id:string):Promise<void>;
  readMetadata(imageId:string):Promise<Properties>;
  saveMetadata(imageId:string,properties:Properties):Promise<void>;
- undo():Promise<void>;
- redo():Promise<void>;
- historyLabels():{undo:string|null;redo:string|null};
+ /** With an id, that step or none: a menu can have been open while the graph changed. */
+ undo(id?:number):Promise<void>;
+ redo(id?:number):Promise<void>;
+ /** The step the next undo or redo takes, so that a person sees it before they press. */
+ nextStep(direction:'undo'|'redo'):StepView|null;
 }
 
 /** Pixels to draw with. Neither loads: they answer with what is cached and call back later. */

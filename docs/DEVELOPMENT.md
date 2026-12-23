@@ -38,9 +38,22 @@ Shards module src/shards.ts exports ShardStore, readShard, DamagedFile, DamagedF
 
 Damage module src/damage.ts exports Damage, describeFile, lostConnections, readLink, linkKey:
 - Pure. One rule: a record that is absent because it could not be read is not a record that does not exist. A new write, removal or background pass in store.ts asks Damage first, through assertSavable or refuseWhileHidden.
-- main.ts#reconcile runs extraction backfill, note migration and link sync only when no file is damaged. On an app start it waits for onLayoutReady: before that Obsidian has listed no files.
+- main.ts#reconcile runs note migration and link sync only when no file is damaged. On an app start it waits for onLayoutReady: before that Obsidian has listed no files.
 - No pass removes a note link because no record explains it. Only the connections a change removes (`gone` in syncLinksInternal) lose their links, and `dropLostLinks` after a repair the owner asked for.
 - A link in a note is compared by image id, direction and relation (readLink), because Obsidian can shorten or move its target.
+
+History module src/history.ts exports History, Entry, Step, Shelf, and the pure rules same, become, standing and describeWhen:
+- A step holds each record it touched on both sides. Of an image it holds the place only, so an undo cannot take back a rename or a companion note.
+- GraphStore.record keeps the step before the first record is written and marks it after the last. A step found unmarked was interrupted, and the records say how far it came. A new person-made change goes through record; one the plugin makes by itself does not.
+- Every travel compares each record with its file inside the write (ShardStore.revise). A mismatch refuses the whole step and puts back what was written. This comparison, not the place where the history is stored, is what keeps an undo from writing over another device.
+- GraphStore.press reads the data files and the shelf again before it decides, because a watcher tells of a synced file late. It waits for a file that is on the disk and not yet listed by Obsidian. main.ts holds presses until the first reading after onLayoutReady.
+- Steps made in this session are known by id, not by the clock. `moved` is an order and `when` is a time.
+- The plugin's own write of the grid (GraphStore.writeGrid) keeps a place that the file has, so it cannot break a step or lose a move.
+- A refused step keeps its place. It is explained once, then passed over while it stays refused.
+
+Undo shelf module src/undo-shelf.ts exports DeviceShelf:
+- One IndexedDB database per vault and device, named by Obsidian's vault id. Not the vault or data.json, which sync; not localStorage, which is written seconds late.
+- A database or a row that cannot be read is reported and left as it is. The history then goes on in memory.
 
 Renames module src/renames.ts exports PendingRenames:
 - Renames made while an image record could not be read, kept in the vault and applied to the record when its file is restored. An entry leaves only when its record was read from its file and saved. A list that cannot be read is never written over: a second file is used.

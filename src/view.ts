@@ -662,10 +662,13 @@ export class ImageGraphView extends ItemView {
     item('Add this view to a note…','file-plus',()=>this.run(async()=>{const path=await this.host.insertNoteBlock(block);if(path)new Notice(`Added to ${path}.`);}));
    }
   }
-  const labels=this.host.historyLabels();
   section();
-  if(labels.undo)item(`Undo ${labels.undo}`,'undo-2',()=>this.run(()=>this.host.undo()));
-  if(labels.redo)item(`Redo ${labels.redo}`,'redo-2',()=>this.run(()=>this.host.redo()));
+  // The time comes before the names, because a phone cuts the end of a long line. A step that is refused says why when it is chosen.
+  for(const direction of ['undo','redo'] as const){
+   const step=this.host.nextStep(direction);if(!step)continue;
+   const what=step.what.length>44?`${step.what.slice(0,43)}…`:step.what;
+   item(`${step.refused?`Cannot ${direction}`:direction==='undo'?'Undo':'Redo'} ${step.label}, ${step.when}: ${what}`,`${direction}-2`,()=>this.run(()=>this.host[direction](step.id)));
+  }
   if(everything){section();this.exportMenu(item);}
   // Delete last, in a group of its own, as Obsidian's own menus do.
   section();

@@ -1,3 +1,23 @@
+# 0.5.0
+
+Undo still works after a restart.
+
+- A move, a region, a connection or a deletion can be undone after you restart Obsidian, after the plugin is updated, and after a phone closes the app. Before, each of these emptied the undo history. Redo is kept too.
+- The Actions menu shows what the next undo takes back, when you made the change, and on what. The graph asks before it undoes a change from before the restart or from more than an hour ago. One answer covers the changes of that hour.
+- An undo is refused when the same image, region or connection was changed by something else: another device, an edit by hand, or a backup. The graph reads the data files again first, so a change that a sync has already written to this device counts too. The message gives the reason, and nothing is changed. Before, undo wrote over such a change.
+- A refused step does not stop the older ones. When there is an older one, the message says that you can undo again to go past the refused step.
+- Undo after you rename an image keeps the new name. Before, the image lost its regions and connections, because undo brought back the old path.
+- If the app closes in the middle of a change to many images, undo takes back the part that was saved.
+- Undo of a move of 1,000 images takes 0.1 to 0.3 seconds in a vault of 6,000 images. Before, it took 0.7 to 2.3 seconds.
+- While a sync writes many files, the graph shows the changes about every second. Before, it waited until the sync paused.
+- When you switch the plugin on or update it, it does not move an extracted image and does not draw a connection again that you removed.
+- A new image width does not undo a move that arrived a moment before.
+- Two stylesheet rules that Obsidian 1.7.4 supports only in part are gone.
+
+The history is on this device, outside the vault. It does not sync, so a device undoes only its own changes. It keeps the last 50 changes, or fewer when they are larger than 8 MB together. Your data files have the same form as before, and 0.4.0 can open them.
+
+Undo does not cover text and properties in image notes, or files that the graph makes. Undo no longer offers “rename companion notes”, which the plugin does by itself. Tested in a desktop vault and in phone emulation.
+
 # 0.4.0
 
 One damaged file no longer stops the graph. The rest opens, and the damaged file is named and never overwritten.

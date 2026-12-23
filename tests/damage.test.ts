@@ -4,32 +4,8 @@ import {GraphStore} from '../src/store';
 import {Damage, lostConnections, readLink} from '../src/damage';
 import {shardIndex, shardPath, type Kind} from '../src/shards';
 import {stableId} from '../src/catalog';
+import {Vault, appOn, type File} from './fake-vault';
 
-type File = {path: string; extension: string; stat: object; text: string; bytes?: Uint8Array<ArrayBuffer>};
-/** A vault that keeps bytes as well as text, and refuses what Obsidian refuses. */
-class Vault {
- files = new Map<string, File>(); folders = new Set<string>(); writes: string[] = [];
- getFiles() {return [...this.files.values()];}
- getAbstractFileByPath(path: string) {return this.files.get(path) ?? (this.folders.has(path) ? {path} : null);}
- async read(file: File) {return file.text;}
- async readBinary(file: File) {return (file.bytes ?? new TextEncoder().encode(file.text)).buffer;}
- async createFolder(path: string) {if (this.folders.has(path)) throw new Error('exists'); this.folders.add(path);}
- async create(path: string, text: string) {if (this.files.has(path)) throw new Error('exists'); this.writes.push(path); return this.put(path, text);}
- async createBinary(path: string, bytes: ArrayBuffer) {const file = await this.create(path, new TextDecoder().decode(bytes)); file.bytes = new Uint8Array(bytes); return file;}
- async process(file: File, change: (text: string) => string) {const next = change(file.text); this.writes.push(file.path); file.text = next; file.bytes = undefined;}
- /** What a program outside Obsidian writes: any bytes, read as text the way Obsidian does. */
- putBytes(file: File, bytes: Uint8Array<ArrayBuffer>) {file.bytes = bytes; file.text = new TextDecoder().decode(bytes);}
- put(path: string, text = '') {const file: File = {path, extension: path.split('.').pop()!, stat: {}, text}; this.files.set(path, file); return file;}
- rename(from: string, to: string) {const file = this.files.get(from)!; this.files.delete(from); file.path = to; this.files.set(to, file);}
-}
-const frontmatter = (text: string): Record<string, unknown> => Object.fromEntries((text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '').split('\n').filter(Boolean).map(line => {const at = line.indexOf(':'); return [line.slice(0, at), JSON.parse(line.slice(at + 1))];}));
-const appOn = (vault: Vault) => ({vault, metadataCache: {getFileCache: (file: File) => ({frontmatter: frontmatter(file.text)})}, fileManager: {
- renameFile: async (file: File, to: string) => {vault.rename(file.path, to);},
- processFrontMatter: async (file: File, change: (value: Record<string, unknown>) => void) => {
-  const value = frontmatter(file.text); change(value); vault.writes.push(file.path);
-  file.text = `---\n${Object.entries(value).map(([key, item]) => `${key}: ${JSON.stringify(item)}`).join('\n')}\n---\n`;
- },
-}}) as never;
 const open = async (vault: Vault) => {const store = new GraphStore(appOn(vault), () => {}); await store.load(); return store;};
 const box = {type: 'rect' as const, x: .1, y: .1, width: .3, height: .3};
 const region = (id: string, imageId: string) => ({id, imageId, label: id, shape: box, properties: {}});

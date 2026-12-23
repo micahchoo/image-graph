@@ -1,0 +1,84 @@
+import type {App} from 'obsidian';
+import type {Shelf, ShelvedStep, Step, StepState} from './history';
+import {isRecord} from './properties';
+import {newId} from './types';
+
+/** Bump only for a change this version could not read. A newer database is refused by the browser and left alone. */
+const VERSION = 1;
+const STEPS = 'steps', MARKS = 'marks';
+const STATES: readonly StepState[] = ['writing', 'done', 'undoing', 'undone', 'redoing'];
+/** A database that does not answer must not hold up a change to the graph. */
+const PATIENCE_MS = 3000;
+
+/**
+ * Steps in the device's own database, one per vault.
+ *
+ * Not in the vault and not in the plugin's folder, because both are synced: the other device
+ * would then undo what was done here, and every move would send its history with it. Not in
+ * localStorage, because that keeps a few megabytes for all vaults together and the browser can
+ * write it seconds later, after a phone has closed the app. A row here is with the system before
+ * the save it belongs to has ended.
+ *
+ * `steps` has one row for each step, written once. `marks` has its state, a few bytes that change.
+ */
+export class DeviceShelf implements Shelf {
+ private db: Promise<IDBDatabase> | undefined;
+ private readonly name: string;
+ constructor(app: App, private readonly factory: IDBFactory) {
+  // Obsidian's own id for this vault on this device. It is not in the public types, so a stored id
+  // stands in for it. That one is second best: localStorage is written late, and an app closed in
+  // its first seconds would come back with another id, and so without its history.
+  const key = 'image-graph-undo';
+  let id: unknown = (app as {appId?: unknown}).appId;
+  if (typeof id !== 'string' || !id) id = app.loadLocalStorage(key);
+  if (typeof id !== 'string' || !id) { id = newId('vault'); app.saveLocalStorage(key, id); }
+  this.name = `image-graph-undo-${id as string}`;
+ }
+
+ async read(known: ReadonlySet<number>): Promise<ShelvedStep[]> {
+  const db = await this.open(), marks = new Map<unknown, Record<string, unknown>>(), found: ShelvedStep[] = [], rows: unknown[] = [];
+  const work = db.transaction([STEPS, MARKS], 'readonly'), steps = work.objectStore(STEPS), states = work.objectStore(MARKS).getAll(), keys = steps.getAllKeys();
+  // Steps the caller has are not read again: a full history is 8 MB, and this runs at every undo.
+  keys.onsuccess = () => { for (const id of keys.result) if (typeof id === 'number' && known.has(id)) rows.push({id}); else { const row = steps.get(id); row.onsuccess = () => rows.push(row.result); } };
+  await settled(work);
+  for (const mark of states.result as unknown[]) if (isRecord(mark)) marks.set(mark.id, mark);
+  for (const row of rows) {
+   if (!isRecord(row) || typeof row.id !== 'number') continue;
+   const mark = marks.get(row.id), state = STATES.find(item => item === mark?.state) ?? 'writing', at = typeof row.at === 'number' ? row.at : row.id;
+   found.push({id: row.id, label: typeof row.label === 'string' && row.label ? row.label : 'a change', at, state,
+    moved: typeof mark?.moved === 'number' ? mark.moved : row.id, when: typeof mark?.when === 'number' ? mark.when : at, ...(typeof row.text === 'string' && row.text ? {text: row.text} : {})});
+  }
+  return found;
+ }
+ async add(step: Step): Promise<void> {
+  await this.write(work => { work.objectStore(STEPS).add({id: step.id, label: step.label, at: step.at, text: step.text}); });
+ }
+ async mark(step: Step): Promise<void> {
+  const {id, state, moved, when} = step;
+  await this.write(work => { work.objectStore(MARKS).put({id, state, moved, when}); });
+ }
+ async drop(ids: readonly number[]): Promise<void> {
+  await this.write(work => { for (const id of ids) { work.objectStore(STEPS).delete(id); work.objectStore(MARKS).delete(id); } });
+ }
+ close(): void { void this.db?.then(db => db.close(), () => undefined); }
+
+ private async write(change: (work: IDBTransaction) => void): Promise<void> {
+  const work = (await this.open()).transaction([STEPS, MARKS], 'readwrite');
+  change(work); await settled(work);
+ }
+ private open(): Promise<IDBDatabase> {
+  return this.db ??= new Promise((resolve, reject) => {
+   const request = this.factory.open(this.name, VERSION), timer = window.setTimeout(() => reject(new Error('The database did not answer.')), PATIENCE_MS);
+   request.onupgradeneeded = () => { for (const name of [STEPS, MARKS]) request.result.createObjectStore(name, {keyPath: 'id'}); };
+   request.onsuccess = () => { window.clearTimeout(timer); const db = request.result; db.onversionchange = () => db.close(); resolve(db); };
+   request.onerror = () => { window.clearTimeout(timer); reject(request.error ?? new Error('The database cannot be opened.')); };
+  });
+ }
+}
+
+function settled(work: IDBTransaction): Promise<void> {
+ return new Promise((resolve, reject) => {
+  work.oncomplete = () => resolve();
+  work.onabort = work.onerror = () => reject(work.error ?? new Error('The database refused a write.'));
+ });
+}

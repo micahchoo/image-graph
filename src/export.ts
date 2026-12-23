@@ -49,7 +49,7 @@ export class GraphExporter {
  }
 
  private async loadImage(image: ImageRecord): Promise<HTMLImageElement|null> {
-  const doc = this.app.workspace.containerEl?.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
+  const doc = this.app.workspace.containerEl?.ownerDocument;
   if (!doc) return null;
   const file = this.app.vault.getAbstractFileByPath(image.path); if (!(file instanceof TFile)) return null;
   const element = detached(doc,'img'); element.decoding = 'async'; element.src = this.app.vault.getResourcePath(file);
@@ -69,7 +69,7 @@ export class GraphExporter {
    context.drawImage(source,0,0,copy.width,copy.height);
    return this.saveVisual(copy,frame);
   }
-  await ensureFolder(this.app, EXPORTS_ROOT); const selected = this.selected(snapshot, frame); const doc = this.app.workspace.containerEl?.ownerDocument ?? (typeof document !== 'undefined' ? document : undefined);
+  await ensureFolder(this.app, EXPORTS_ROOT); const selected = this.selected(snapshot, frame); const doc = this.app.workspace.containerEl?.ownerDocument;
   if (!doc) throw new Error('Visual export requires a document');
   const outputScale = Math.min(1, 4096 / Math.max(frame.width, frame.height), Math.sqrt(16_000_000 / Math.max(1, frame.width * frame.height)));
   const canvas = detached(doc,'canvas'); canvas.width = Math.max(1, Math.floor(frame.width * outputScale)); canvas.height = Math.max(1, Math.floor(frame.height * outputScale)); const context = canvas.getContext('2d'); if (!context) { canvas.remove(); throw new Error('Canvas is unavailable'); }

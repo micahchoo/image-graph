@@ -2,9 +2,11 @@ import {describe, expect, it, vi} from 'vitest';
 vi.mock('obsidian', () => ({parseYaml: (text: string) => Object.fromEntries(text.split('\n').filter(Boolean).map(line => { const [key, ...rest] = line.split(':'); return [key.trim(), rest.join(':').trim().replace(/^['"]|['"]$/g, '')]; }))}));
 import {GraphStore} from '../src/store';
 type Entry={path:string;extension:string;stat:{size:number};text:string};
-class Vault { files=new Map<string,Entry>(); writes=0; fail=false; getFiles(){return [...this.files.values()];} getAbstractFileByPath(p:string){return this.files.get(p);} async read(f:Entry){return f.text;} async createFolder(p:string){if(!this.files.has(p))this.files.set(p,this.make(p,''));} async create(p:string,t:string){if(this.fail)throw Error('disk');const f=this.make(p,t);this.files.set(p,f);this.writes++;return f;} async process(f:Entry,fn:(s:string)=>string){if(this.fail)throw Error('disk');f.text=fn(f.text);this.writes++;return f;} make(path:string,text:string):Entry{return {path,text,extension:path.split('.').pop()??'',stat:{size:text.length}};}}
+class Vault { files=new Map<string,Entry>(); adapter={list:async(folder:string)=>({files:[...this.files.keys()].filter(path=>path.startsWith(`${folder}/`)),folders:[]})}; writes=0; fail=false; getFiles(){return [...this.files.values()];} getAbstractFileByPath(p:string){return this.files.get(p);} async read(f:Entry){return f.text;} async createFolder(p:string){if(!this.files.has(p))this.files.set(p,this.make(p,''));} async create(p:string,t:string){if(this.fail)throw Error('disk');const f=this.make(p,t);this.files.set(p,f);this.writes++;return f;} async process(f:Entry,fn:(s:string)=>string){if(this.fail)throw Error('disk');f.text=fn(f.text);this.writes++;return f;} make(path:string,text:string):Entry{return {path,text,extension:path.split('.').pop()??'',stat:{size:text.length}};}}
 function fm(t:string){const m=t.match(/^---\n([\s\S]*?)\n---/),o:Record<string,unknown>={};for(const l of m?.[1].split('\n')??[]){const [k,...v]=l.split(':');if(k)o[k.trim()]=v.join(':').trim().replace(/^['"]|['"]$/g,'');}return o;}
 function app(v:Vault){return {vault:v,metadataCache:{getFileCache:(f:Entry)=>({frontmatter:fm(f.text)})},fileManager:{renameFile:async(f:Entry,path:string)=>{v.files.delete(f.path);f.path=path;v.files.set(path,f);v.writes++;},processFrontMatter:async(f:Entry,fn:(x:Record<string,unknown>)=>void)=>{const x=fm(f.text);fn(x);const body=f.text.replace(/^---\n[\s\S]*?\n---\n?/,'');f.text=`---\n${Object.entries(x).map(([k,z])=>`${k}: ${JSON.stringify(z)}`).join('\n')}\n---\n${body}`;}}} as never;}
+/** An undo reads the vault again first, so the pictures of a test about undo have files. */
+const withPictures=(...names:string[])=>{const v=new Vault();for(const name of names)v.files.set(`${name}.png`,v.make(`${name}.png`,''));return v;};
 const image=(id:string,path=`${id}.png`)=>({id,path,x:0,y:0,width:240,height:240});
 const region=(id:string,imageId:string)=>({id,imageId,label:'r',shape:{type:'rect' as const,x:0,y:0,width:1,height:1},properties:{}});
 describe('GraphStore persistence safety',()=>{
@@ -60,7 +62,7 @@ describe('GraphStore persistence safety',()=>{
   const wide=after.get('a.png')!,tall=after.get('c.png')!;
   expect(wide.x+wide.width<=tall.x||tall.x+tall.width<=wide.x||wide.y+wide.height<=tall.y||tall.y+tall.height<=wide.y).toBe(true);
  });
- it('undoes a region deletion together with the connections it took',async()=>{const v=new Vault(),s=new GraphStore(app(v),()=>{});await s.load();
+ it('undoes a region deletion together with the connections it took',async()=>{const v=withPictures('a','b'),s=new GraphStore(app(v),()=>{});await s.load();
   await s.upsertImage(image('a'));await s.upsertImage(image('b'));
   await s.upsertRegion(region('r','a'));
   await s.upsertEdge({id:'e',source:{imageId:'a',regionId:'r'},target:{imageId:'b'},direction:'none',properties:{relation:'shows'}});
@@ -74,7 +76,7 @@ describe('GraphStore persistence safety',()=>{
   expect(await s.redo()).toBe('delete a region');
   expect(s.getSnapshot().regions).toHaveLength(0);expect(s.getSnapshot().edges).toHaveLength(0);
  });
- it('undoes a move of several images at once',async()=>{const v=new Vault(),s=new GraphStore(app(v),()=>{});await s.load();
+ it('undoes a move of several images at once',async()=>{const v=withPictures('a','b'),s=new GraphStore(app(v),()=>{});await s.load();
   await s.upsertImages([image('a'),image('b')]);
   await s.upsertImages([{...image('a'),x:400},{...image('b'),x:800}]);
   expect(await s.undo()).toBe('change 2 images');
@@ -82,7 +84,7 @@ describe('GraphStore persistence safety',()=>{
   expect(await s.redo()).toBe('change 2 images');
   expect(s.getSnapshot().images.map(x=>x.x)).toEqual([400,800]);
  });
- it('undoes a drawn region by taking it away again',async()=>{const v=new Vault(),s=new GraphStore(app(v),()=>{});await s.load();
+ it('undoes a drawn region by taking it away again',async()=>{const v=withPictures('a','b'),s=new GraphStore(app(v),()=>{});await s.load();
   await s.upsertImage(image('a'));await s.upsertRegion(region('r','a'));
   expect(s.historyLabels().undo).toBe('draw a region');
   expect(await s.undo()).toBe('draw a region');
@@ -163,7 +165,7 @@ describe('GraphStore persistence safety',()=>{
   await t.load();expect(t.getSnapshot().regions.map(r=>r.id)).toEqual(['ia-r1']);
   expect(t.getSnapshot().edges).toHaveLength(1);
  });
- it('removes only the connections whose foreign region is gone, and can undo it',async()=>{const v=new Vault(),s=new GraphStore(app(v),()=>{});await s.load();
+ it('removes only the connections whose foreign region is gone, and can undo it',async()=>{const v=withPictures('a','b'),s=new GraphStore(app(v),()=>{});await s.load();
   await s.upsertImage(image('a'));await s.upsertImage(image('b'));await s.upsertRegion(region('own','b'));
   s.setForeignRegions([{...region('ia-r1','a'),origin:'image-annotation'},{...region('ia-r2','a'),origin:'image-annotation'}]);
   await s.upsertEdge({id:'e1',source:{imageId:'b'},target:{imageId:'a',regionId:'ia-r1'},direction:'none',properties:{}});

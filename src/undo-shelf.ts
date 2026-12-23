@@ -25,14 +25,7 @@ export class DeviceShelf implements Shelf {
  private db: Promise<IDBDatabase> | undefined;
  private readonly name: string;
  constructor(app: App, private readonly factory: IDBFactory) {
-  // Obsidian's own id for this vault on this device. It is not in the public types, so a stored id
-  // stands in for it. That one is second best: localStorage is written late, and an app closed in
-  // its first seconds would come back with another id, and so without its history.
-  const key = 'image-graph-undo';
-  let id: unknown = (app as {appId?: unknown}).appId;
-  if (typeof id !== 'string' || !id) id = app.loadLocalStorage(key);
-  if (typeof id !== 'string' || !id) { id = newId('vault'); app.saveLocalStorage(key, id); }
-  this.name = `image-graph-undo-${id as string}`;
+  this.name = `image-graph-undo-${vaultId(app)}`;
  }
 
  async read(known: ReadonlySet<number>): Promise<ShelvedStep[]> {
@@ -67,13 +60,45 @@ export class DeviceShelf implements Shelf {
   change(work); await settled(work);
  }
  private open(): Promise<IDBDatabase> {
-  return this.db ??= new Promise((resolve, reject) => {
-   const request = this.factory.open(this.name, VERSION), timer = window.setTimeout(() => reject(new Error('The database did not answer.')), PATIENCE_MS);
-   request.onupgradeneeded = () => { for (const name of [STEPS, MARKS]) request.result.createObjectStore(name, {keyPath: 'id'}); };
-   request.onsuccess = () => { window.clearTimeout(timer); const db = request.result; db.onversionchange = () => db.close(); resolve(db); };
-   request.onerror = () => { window.clearTimeout(timer); reject(request.error ?? new Error('The database cannot be opened.')); };
-  });
+  return this.db ??= openDatabase(this.factory, this.name, [STEPS, MARKS]);
  }
+}
+
+/** One list in a database of its own, for the reasons above. A database apart, because an older version of the plugin opens the other one. */
+export class DeviceList {
+ private db: Promise<IDBDatabase> | undefined;
+ private readonly name: string;
+ constructor(app: App, what: string, private readonly factory: IDBFactory) { this.name = `image-graph-${what}-${vaultId(app)}`; }
+ async read(): Promise<unknown> {
+  const work = (await this.open()).transaction('list', 'readonly'), row = work.objectStore('list').get(1);
+  await settled(work);
+  return isRecord(row.result) ? row.result.items : null;
+ }
+ async write(items: unknown): Promise<void> { const work = (await this.open()).transaction('list', 'readwrite'); work.objectStore('list').put({id: 1, items}); await settled(work); }
+ close(): void { void this.db?.then(db => db.close(), () => undefined); }
+ private open(): Promise<IDBDatabase> { return this.db ??= openDatabase(this.factory, this.name, ['list']); }
+}
+
+/**
+ * Obsidian's own id for this vault on this device. It is not in the public types, so a stored id
+ * stands in for it. That one is second best: localStorage is written late, and an app closed in
+ * its first seconds would come back with another id, and so without its history.
+ */
+function vaultId(app: App): string {
+ const key = 'image-graph-undo';
+ let id: unknown = (app as {appId?: unknown}).appId;
+ if (typeof id !== 'string' || !id) id = app.loadLocalStorage(key);
+ if (typeof id !== 'string' || !id) { id = newId('vault'); app.saveLocalStorage(key, id); }
+ return id as string;
+}
+
+function openDatabase(factory: IDBFactory, name: string, stores: readonly string[]): Promise<IDBDatabase> {
+ return new Promise((resolve, reject) => {
+  const request = factory.open(name, VERSION), timer = window.setTimeout(() => reject(new Error('The database did not answer.')), PATIENCE_MS);
+  request.onupgradeneeded = () => { for (const store of stores) request.result.createObjectStore(store, {keyPath: 'id'}); };
+  request.onsuccess = () => { window.clearTimeout(timer); const db = request.result; db.onversionchange = () => db.close(); resolve(db); };
+  request.onerror = () => { window.clearTimeout(timer); reject(request.error ?? new Error('The database cannot be opened.')); };
+ });
 }
 
 function settled(work: IDBTransaction): Promise<void> {

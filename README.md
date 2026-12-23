@@ -14,6 +14,7 @@ Explore your image vault, mark regions, and connect images with labeled relation
 - Image metadata and tags in ordinary companion Markdown notes.
 - Exploration from one image through one, two, or three connection steps.
 - Separate expansion of neighbors, pinned images, and path highlights.
+- Explorations saved under a name, each as a note that you can link to.
 - Editable Canvas exports and visual snapshots.
 - Explicit image extraction from a region, with source references.
 - Regions drawn with the Image Annotation plugin, shown in the graph and opened in that plugin.
@@ -48,6 +49,8 @@ Later sessions reuse these thumbnails from the vault.
 | Draw a polygon | `G`, select corners, then select Finish polygon |
 | Connect a selection | `C` |
 | Explore an image | `E` |
+| Save an exploration | `S` |
+| Open a saved exploration | `O` |
 | Open properties | `I` |
 | Undo, also after a restart | `Ctrl` or `⌘` + `Z` |
 | Every shortcut | `?` |

@@ -1,4 +1,5 @@
-import {Modal, Notice} from 'obsidian';
+import {Modal} from 'obsidian';
+import {say} from './say';
 import type {App} from 'obsidian';
 import {count, type DamagedFileReport} from './damage';
 import {DAMAGED_ROOT, DATA_ROOT} from './folders';
@@ -97,7 +98,7 @@ export class DamageModal extends Modal {
   button.disabled = true; this.busy = true;
   let said: string[] = [];
   try { said = await action(); }
-  catch (error) { new Notice(`Image Graph: ${error instanceof Error ? error.message : String(error)}`, 10000); }
+  catch (error) { say(`Image Graph: ${error instanceof Error ? error.message : String(error)}`,{ms:10000}); }
   finally { this.busy = false; }
   await this.render(...said);
  }

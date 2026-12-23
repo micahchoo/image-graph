@@ -1,11 +1,15 @@
 import type {GraphSnapshot, ImageRecord, Rect} from './types';
 import {forceLayout} from './force-layout';
-import {neighborhood, relationNeighborhood} from './traversal';
+import {neighborhood, relationNeighborhood, type Neighborhood} from './traversal';
 import {fitBox} from './camera';
 import {boundsOf} from './geometry';
 import {imageCaptions} from './presentation';
 import {renderScene} from './render';
 import {DEFAULT_PALETTE, themePalette} from './presentation';
+import {Exploration} from './exploration';
+import {isSavedBlock, readBlock} from './saved-exploration';
+import {listNames} from './explorations';
+import {baseName} from './links';
 
 /** `path` is absent for a relation, which belongs to no one picture. */
 export interface EmbedSpec {path: string | null; depth: number; relation: string | null; height: number}
@@ -62,6 +66,8 @@ export interface EmbedHost {
  thumbnail(image: ImageRecord, ready: () => void, pixels?: number): CanvasImageSource | null;
  reveal(path: string): Promise<void>;
  exploreRelation(relation: string): Promise<void>;
+ /** Open the exploration a block holds. */
+ openSaved(source: string): Promise<void>;
 }
 
 /** The camera that shows all of `box` inside `width` by `height`, with room for captions.
@@ -79,15 +85,26 @@ export function fitCamera(box: Rect, width: number, height: number, pad = 28) {
  * which opens the workspace on that picture.
  */
 export function renderEmbed(container: HTMLElement, source: string, host: EmbedHost, doc: Document): {dispose(): void} {
- const request = parseEmbed(source);
- let disposed = false, generation = 0, timer: number | undefined;
+ const saved = isSavedBlock(source) ? readBlock(source) : null, request = saved ? null : parseEmbed(source);
+ let disposed = false, generation = 0, waits = 0, timer: number | undefined;
  const win = doc.defaultView;
  const draw = () => {
   if (disposed) return;
-  const mine = ++generation;
+  generation++;
+  // Obsidian can call this before the block is in the page, where it has no width and no theme colours.
+  if (!container.isConnected && waits++ < 20) schedule();
   container.empty();
   container.addClass('image-graph-embed');
-  if (!request.ok) { container.createEl('p', {cls: 'image-graph-embed-problem', text: request.problem}); return; }
+  if (saved) {
+   if (saved.newer) { container.createEl('p', {cls: 'image-graph-embed-problem', text: 'A newer version of the plugin saved this exploration. Update the plugin on this device.'}); return; }
+   const snapshot = host.getSnapshot(), ex = Exploration.fromSaved(snapshot, saved.saved, null);
+   if (!ex) { container.createEl('p', {cls: 'image-graph-embed-problem', text: saved.saved.relation !== null ? `No connection is labelled “${saved.saved.relation}” now.` : `Nothing this exploration starts from is in the image graph${saved.saved.starts.length ? `: ${listNames(saved.saved.starts.map(ref => baseName(ref.path)))}` : ''}.`}); return; }
+   const height = saved.saved.height ?? DEFAULT_HEIGHT, n = ex.graph.ids.length;
+   still(ex.graph, ex.positions, snapshot, height);
+   foot(`${ex.relation === null ? listNames(ex.roots.map(id => baseName(snapshot.images.find(item => item.id === id)?.path ?? id))) : ex.renamedRelation ? `Connections that were labelled “${ex.relation}”` : `Every “${ex.relation}” connection`} · ${n} image${n === 1 ? '' : 's'}${ex.countsHops ? `, ${ex.depth} hop${ex.depth === 1 ? '' : 's'}` : ''}${ex.filter ? `, “${ex.filter}” picked out in the workspace` : ''}`, () => host.openSaved(source));
+   return;
+  }
+  if (!request?.ok) { container.createEl('p', {cls: 'image-graph-embed-problem', text: request?.problem ?? ''}); return; }
   const {spec} = request;
   const snapshot = host.getSnapshot();
   const image = spec.path === null ? undefined : snapshot.images.find(item => item.path === spec.path);
@@ -99,32 +116,38 @@ export function renderEmbed(container: HTMLElement, source: string, host: EmbedH
   const graph = spec.relation ? relationNeighborhood(snapshot, spec.relation, EMBED_LIMIT) : neighborhood(snapshot, image!.id, spec.depth, new Set(), EMBED_LIMIT);
   if (!graph.ids.length) { container.createEl('p', {cls: 'image-graph-embed-problem', text: spec.relation ? `Nothing is connected by “${spec.relation}”.` : 'That image has no connections yet.'}); return; }
   const positions = forceLayout(snapshot.images, graph, spec.relation || !image ? null : image.id, new Set(), new Map());
-  const width = Math.max(200, container.clientWidth || 640), ratio = win?.devicePixelRatio ?? 1;
+  still(graph, positions, snapshot, spec.height);
+  const more = graph.capped ? ' (more in the workspace)' : '';
+  foot(spec.relation ? `Every “${spec.relation}” connection · ${graph.ids.length} images${more}` : `${(image!.path.split('/').pop() ?? image!.path)} · ${graph.ids.length} images, ${spec.depth} hop${spec.depth === 1 ? '' : 's'}${more}`,
+   () => spec.relation && !image ? host.exploreRelation(spec.relation) : host.reveal(image!.path));
+ };
+ const still = (graph: Neighborhood, positions: Map<string, Rect>, snapshot: GraphSnapshot, height: number) => {
+  const mine = generation, width = Math.max(200, container.clientWidth || 640), ratio = win?.devicePixelRatio ?? 1;
   const canvas = container.createEl('canvas', {cls: 'image-graph-embed-canvas'});
-  canvas.width = Math.round(width * ratio); canvas.height = Math.round(spec.height * ratio);
-  canvas.style.height = `${spec.height}px`;
+  canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+  canvas.style.height = `${height}px`;
   const ctx = canvas.getContext('2d');
   const shown = snapshot.images.filter(item => positions.has(item.id));
   if (ctx && shown.length) {
    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
    const box = boundsOf(positions.values())!;
-   const camera = fitCamera(box, width, spec.height);
+   const camera = fitCamera(box, width, height);
    renderScene(ctx, {
     images: shown, positions, edges: graph.edges,
     regions: snapshot.regions.filter(region => positions.has(region.imageId)),
     captions: imageCaptions(shown, snapshot.regions, snapshot.edges),
    }, {
-    camera, width, height: spec.height,
+    camera, width, height: height,
     palette: win ? themePalette(win.getComputedStyle(container)) : DEFAULT_PALETTE,
     // A thumbnail that is not decoded yet asks for one redraw, coalesced.
     thumbnail: item => host.thumbnail(item, () => { if (!disposed && mine === generation) schedule(); }, Math.max(64, Math.round(Math.max(item.width, item.height) * camera.scale * ratio))),
    });
   }
-  const foot = container.createDiv({cls: 'image-graph-embed-foot'});
-  const more = graph.capped ? ' (more in the workspace)' : '';
-  foot.createSpan({text: spec.relation ? `Every “${spec.relation}” connection · ${graph.ids.length} images${more}` : `${(image!.path.split('/').pop() ?? image!.path)} · ${graph.ids.length} images, ${spec.depth} hop${spec.depth === 1 ? '' : 's'}${more}`});
-  const open = foot.createEl('button', {text: 'Open in image graph'});
-  open.onclick = () => { void (spec.relation && !image ? host.exploreRelation(spec.relation) : host.reveal(image!.path)); };
+ };
+ const foot = (text: string, action: () => Promise<void>) => {
+  const row = container.createDiv({cls: 'image-graph-embed-foot'});
+  row.createSpan({text});
+  row.createEl('button', {text: 'Open in image graph'}).onclick = () => { void action(); };
  };
  const schedule = () => {
   if (disposed || timer !== undefined || !win) return;

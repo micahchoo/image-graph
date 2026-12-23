@@ -1,13 +1,20 @@
-import {FuzzySuggestModal, ItemView, Menu, Modal, Notice, WorkspaceLeaf, setIcon} from 'obsidian';
-import type {App} from 'obsidian';
+import {FuzzySuggestModal, ItemView, Menu, Modal, WorkspaceLeaf, setIcon} from 'obsidian';
+import type {App, ViewStateResult} from 'obsidian';
 import type {Camera, Direction, EdgeRecord, Endpoint, GraphHost, GraphSnapshot, ImageRecord, Point, Properties, Rect, RegionRecord, RegionShape, ViewFrame} from './types';
 import {edgeEndpoints} from './edge-endpoints';
 import {parseRegionShape, regionHandles, resizeRegion, type HandleId} from './region-shape';
 import {relationNames} from './traversal';
-import {relationOf, RESERVED_KEYS, propertyMessage} from './properties';
+import {isRecord, relationOf, RESERVED_KEYS, propertyMessage} from './properties';
 import {isForeignRegion} from './annotations';
 import {renderPropertyBuilder} from './property-builder';
 import {EXPLORE_LIMIT, Exploration} from './exploration';
+import {readBlock, writeBlock, type SavedExploration} from './saved-exploration';
+import {listNames, type SavedNote, type WayBack} from './explorations';
+import {say, unsay} from './say';
+import {limitText, newsText, readKept, type Kept} from './exploration-session';
+import {DifferentModal, ExplorationPicker, LeftPicker, NameModal, type Choice} from './exploration-modals';
+import {renamed} from './renames';
+import {baseName} from './links';
 import {NOTHING, imageSelection, keepImages, type Selection} from './selection';
 import {neighbourInDirection} from './spatial';
 import {GraphScene, type Hit} from './scene';
@@ -15,8 +22,8 @@ import {CanvasRenderer} from './canvas-renderer';
 import {SHORTCUTS, commandFor, swallows, type Command} from './shortcuts';
 import {noteBlock} from './blocks';
 import {themePalette} from './presentation';
-import {MAX_FIT_SCALE, boxAround, fitBox, scrollBy, scrollIntoView, toWorld, viewportRect, wheelGesture, zoomAt as zoomCameraAt} from './camera';
-import {rectBetween} from './geometry';
+import {MAX_FIT_SCALE, boxAround, cameraOver, fitBox, scrollBy, scrollIntoView, toWorld, viewportRect, wheelGesture, zoomAt as zoomCameraAt} from './camera';
+import {overlaps, rectBetween} from './geometry';
 import {type Draft, type Mode, type Pinch, dragBecomes, movedEnough, pinchFrom, pinchStep, pressIntent, regionFromDrag} from './gestures';
 
 export const VIEW_TYPE='image-graph-view';
@@ -54,6 +61,12 @@ const FOOTER_BAND=35;
 const MIN_VIEWPORT=200;
 const copy=(r:Rect):Rect=>({x:r.x,y:r.y,width:r.width,height:r.height});
 const relation=(e:EdgeRecord)=>relationOf(e.properties)??'related to';
+
+/** The start of an exploration in words, for one that has no name. */
+const aboutOf=(saved:SavedExploration):string=>saved.relation!==null?`every “${saved.relation}” connection`:`the exploration of ${listNames(saved.starts.map(ref=>baseName(ref.path)))}`;
+const sentence=(text:string):string=>text.charAt(0).toUpperCase()+text.slice(1);
+/** Why a saved exploration has nothing to show. */
+const nothingOf=(saved:SavedExploration):string=>saved.relation!==null?`No connection is labelled “${saved.relation}” now, and the ones it showed are not there.`:`Nothing this exploration starts from is in the graph now${saved.starts.length?`: ${listNames(saved.starts.map(ref=>ref.path))}`:''}.`;
 
 export class ImageGraphView extends ItemView {
  private canvas!:HTMLCanvasElement;
@@ -121,6 +134,38 @@ export class ImageGraphView extends ItemView {
  private stats={visible:0,drawMs:0,frameMs:0};
  private lastDraw=0;
  // A thumbnail arriving changes what the cached mosaic should show; a redraw alone keeps the old one.
+ /** The note that the exploration on screen belongs to, and its block as this tab last saw it. */
+ private note:{path:string;base:string}|null=null;
+ /** What the note has now: the same, something else, or it is gone. */
+ private standing:'same'|'different'|'gone'='same';
+ /** The arrangement as it was opened or saved. */
+ private clean='';
+ private news:{text:string;images:string[];gone:boolean}|null=null;
+ private card!:HTMLElement;
+ private cardName!:HTMLElement;
+ private cardState!:HTMLElement;
+ private cardSave!:HTMLButtonElement;
+ private cardNews!:HTMLElement;
+ private renderedCard='';
+ /** What a restart left in this tab, until the graph has been read. */
+ private restoring:Kept|null=null;
+ /** Counts what was put on screen, so that a slow reading never replaces a later choice. */
+ private shows=0;
+ /** What to look at when the pane has a size. */
+ private wanted:Rect|null=null;
+ /** The last part of the layout that was in view. A tab in the background has no size to ask. */
+ private inView:Rect|null=null;
+ /** The view an exploration was opened with. While nobody moves, that is what a save keeps: another size of the tab shows more, and each save would grow it. */
+ private opened:{view:Rect;camera:Camera}|null=null;
+ private keptState='';
+ private saves:Promise<unknown>=Promise.resolve();
+ /** Saves that are not finished. */
+ private saving=0;
+ /** Where an exploration was written last, and what it was then, also after it left the screen. */
+ private readonly written=new WeakMap<Exploration,{path:string;base:string;clean:string}>();
+ /** A name is being asked for. */
+ private asking=false;
+ private checkTimer:number|undefined;
  private redraw=()=>{this.renderer?.invalidate();this.schedule();};
  constructor(leaf:WorkspaceLeaf,private readonly host:GraphHost){super(leaf);this.scene=new GraphScene(host);}
  getViewType(){return VIEW_TYPE;}
@@ -150,7 +195,7 @@ export class ImageGraphView extends ItemView {
  /** Connections are measured against the polyline the last frame drew. See `scene.hit`. */
  private hit(p:Point){return this.scene.hit(p,this.camera.scale,edge=>edgeEndpoints(edge,this.positions,this.scene.regions));}
  private get win(){return this.containerEl.ownerDocument.defaultView??window;}
- private run(action:()=>Promise<unknown>){void action().catch((error:unknown)=>new Notice(`Image Graph: ${error instanceof Error?error.message:String(error)}`,8000));}
+ private run(action:()=>Promise<unknown>){void action().catch((error:unknown)=>say(`Image Graph: ${error instanceof Error?error.message:String(error)}`,{ms:8000}));}
 
  async onOpen():Promise<void>{
   this.active=true;this.contentEl.empty();this.contentEl.addClass('image-graph-view');
@@ -182,6 +227,7 @@ export class ImageGraphView extends ItemView {
    menu.showAtPosition({x:rect.left,y:rect.bottom});
   });
   button(bar,'Find',()=>this.findImage());
+  button(bar,'Saved',()=>this.pickExploration()).setAttribute('aria-label','Open a saved exploration');
   /* One group for the five tools. Rectangle, polygon and connect had no button at all, so
    * somebody who never pressed R and never right-clicked could not draw a region. The label
    * is beside the icon on a wide pane and hidden on a narrow one; an icon that fails to
@@ -233,10 +279,17 @@ export class ImageGraphView extends ItemView {
   /* Not in the footer: a phone's own navigation bar covers that, and this must be reachable. */
   this.damageChip=body.createEl('button',{cls:'image-graph-damage is-hidden'});
   this.registerDomEvent(this.damageChip,'click',()=>this.host.showDamage());
+  this.card=body.createDiv({cls:'image-graph-card is-hidden',attr:{role:'group','aria-label':'This exploration'}});
+  const cardRow=this.card.createDiv({cls:'image-graph-card-row'});
+  this.cardName=cardRow.createSpan({cls:'image-graph-card-name'});this.cardState=cardRow.createSpan({cls:'image-graph-card-state'});
+  this.cardSave=button(cardRow,'Save',()=>{this.saveExploration();this.canvas.focus();});
+  const more=cardRow.createEl('button',{cls:'image-graph-icon-button',attr:{'aria-label':'Actions for this exploration','aria-haspopup':'menu'}});setIcon(more,'more-horizontal');
+  this.registerDomEvent(more,'click',()=>{const r=more.getBoundingClientRect(),menu=new Menu();this.explorationItems((label,icon,action)=>{menu.addItem(i=>i.setTitle(label).setIcon(icon).onClick(action));});menu.showAtPosition({x:r.left,y:r.bottom});});
+  this.cardNews=this.card.createDiv({cls:'image-graph-card-news is-hidden',attr:{role:'status'}});
   this.jobChip=footer.createDiv({cls:'image-graph-job is-hidden'});
   this.jobText=this.jobChip.createSpan();
   this.jobStop=this.jobChip.createEl('button',{text:'\u2715',attr:{'aria-label':'Stop background work'}});
-  this.registerDomEvent(this.jobStop,'click',()=>{this.host.stopJobs();new Notice('Background work stopped. Nothing is lost; it resumes when you ask.');});
+  this.registerDomEvent(this.jobStop,'click',()=>{this.host.stopJobs();say('Background work stopped. Nothing is lost; it resumes when you ask.');});
   this.status=footer.createDiv({cls:'image-graph-status'});
   // Every mode that takes over the pointer says so and offers a way out. Only polygon had
   // one before, so rectangle and connect could be entered with no visible way back.
@@ -260,17 +313,23 @@ export class ImageGraphView extends ItemView {
   this.observer=new ResizeObserver(()=>{const ratio=this.win.devicePixelRatio||1;this.canvas.width=Math.max(1,Math.round(this.canvas.clientWidth*ratio));this.canvas.height=Math.max(1,Math.round(this.canvas.clientHeight*ratio));this.fitOnce();this.schedule();});this.observer.observe(stage);
   // A theme change alters every colour the canvas reads, and nothing else redraws it.
   this.registerEvent(this.app.workspace.on('css-change',()=>{this.renderer.invalidate();this.schedule();}));
+  const {vault}=this.app,touched=(file:{path:string})=>{if(file.path===this.note?.path)this.checkNoteSoon();};
+  this.registerEvent(vault.on('create',touched));this.registerEvent(vault.on('modify',touched));this.registerEvent(vault.on('delete',touched));
+  this.registerEvent(vault.on('rename',(file,old)=>{if(!this.note)return;const path=renamed(this.note.path,old,file.path),last=this.exploration&&this.written.get(this.exploration);if(last)last.path=renamed(last.path,old,file.path);if(path!==this.note.path)this.note={...this.note,path};else if(file.path===path)this.checkNoteSoon();this.schedule();}));
   this.unsubscribe=this.host.subscribe(()=>this.refresh());
   this.unsubscribeJobs=this.host.subscribeJobs(()=>this.schedule());
   this.refresh();
  }
- async onClose():Promise<void>{this.active=false;this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
+ async onClose():Promise<void>{if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
  private refresh(){
   if(!this.active)return;
   this.scene.refresh();this.hoverRead=null;
   if(this.draft?.kind==='resize'&&!this.scene.regions.has(this.draft.regionId))this.draft=null;
-  const value=this.exploration?.relation??this.exploration?.filter??'';this.relationSelect.empty();this.relationSelect.createEl('option',{attr:{value:''},text:this.exploration?.relation?'Leave this relation':'All relations'});for(const label of [...new Set(this.snapshot.edges.map(relation))].filter(Boolean).sort())this.relationSelect.createEl('option',{attr:{value:label},text:label});this.relationSelect.value=value;
+  this.fillRelations();
   if(this.exploration)this.rebuild(false);this.fitOnce();this.schedule();
+ }
+ private fillRelations(){
+  const value=this.exploration?.relation??this.exploration?.filter??'';this.relationSelect.empty();this.relationSelect.createEl('option',{attr:{value:''},text:this.exploration?.relation?'Leave this relation':'All relations'});for(const label of [...new Set([...this.snapshot.edges.map(relation),value])].filter(Boolean).sort())this.relationSelect.createEl('option',{attr:{value:label},text:label});this.relationSelect.value=value;
  }
  /**
   * The first fit, once there is something to fit and somewhere to fit it. Two things arrive
@@ -284,7 +343,7 @@ export class ImageGraphView extends ItemView {
  private fitOnce(){
   if(this.initialized||!this.scene.images.size)return;
   if(this.canvas.clientWidth<MIN_VIEWPORT||this.canvas.clientHeight<MIN_VIEWPORT)return;
-  this.initialized=true;this.fit();
+  this.initialized=true;if(this.exploration)this.look(this.wanted);else this.fit();
  }
  /** What the viewport covers in world coordinates. */
  private viewRect(w:number,h:number,camera:Camera=this.camera):Rect{return viewportRect(camera,w,h);}
@@ -316,8 +375,10 @@ export class ImageGraphView extends ItemView {
   this.canvas.dataset.mode=this.drag?.kind==='pan'?'panning':this.zoomCursor??this.mode;
   this.syncModeButtons();
   this.canvas.dataset.over=this.drag?'':this.grip?'grip':this.hover?'target':'';
+  if(ex&&this.canvas.clientWidth>=MIN_VIEWPORT)this.inView=this.opened?.camera===this.camera?this.opened.view:this.viewRect(this.canvas.clientWidth,this.canvas.clientHeight);
+  this.syncCard();this.keepState();
   this.syncStatus(visible,filter);this.announce();
-  this.pathText.toggleClass('is-hidden',!ex);if(ex?.relation){this.pathText.setText(`Every connection labelled “${ex.relation}” · ${ex.graph.ids.length} image${ex.graph.ids.length===1?'':'s'}${ex.graph.capped?` · limit ${EXPLORE_LIMIT}`:''}. Choose another relation below, or Vault to leave.`);}else if(ex){const target=[...this.selected][0];this.pathText.setText(target&&!ex.isRoot(target)&&steps.length?`One shortest path · ${steps.length} hops\n`+steps.map(step=>{const e=step.edge,forward=e.source.imageId===step.from,from=forward?e.source:e.target,to=forward?e.target:e.source,arrow=e.direction==='both'?'↔':e.direction==='none'?'—':(e.direction==='forward')===forward?'→':'←';return `${this.scene.describe(from)} ${arrow} ${relation(e)} ${arrow} ${this.scene.describe(to)}`;}).join('\n'):ex.roots.length>1?`${ex.roots.length} starting images · select an image to trace its path from the nearest of them.`:'Starting image anchored · select an image to trace its path. Links can be traversed either way.');}
+  this.pathText.toggleClass('is-hidden',!ex);if(ex?.relation){this.pathText.setText(`${ex.renamedRelation?`Connections that were labelled “${ex.relation}”`:`Every connection labelled “${ex.relation}”`} · ${ex.graph.ids.length} image${ex.graph.ids.length===1?'':'s'}${ex.graph.capped?` · limit ${EXPLORE_LIMIT}`:''}. Choose another relation below, or Vault to leave.`);}else if(ex){const target=[...this.selected][0];this.pathText.setText(target&&!ex.isRoot(target)&&steps.length?`One shortest path · ${steps.length} hops\n`+steps.map(step=>{const e=step.edge,forward=e.source.imageId===step.from,from=forward?e.source:e.target,to=forward?e.target:e.source,arrow=e.direction==='both'?'↔':e.direction==='none'?'—':(e.direction==='forward')===forward?'→':'←';return `${this.scene.describe(from)} ${arrow} ${relation(e)} ${arrow} ${this.scene.describe(to)}`;}).join('\n'):ex.roots.length>1?`${ex.roots.length} starting images · select an image to trace its path from the nearest of them.`:'Starting image anchored · select an image to trace its path. Links can be traversed either way.');}
  }
  /** Every colour the canvas uses, read from the theme each frame. */
  private palette(){return themePalette(this.win.getComputedStyle(this.contentEl));}
@@ -383,7 +444,7 @@ export class ImageGraphView extends ItemView {
  /** Find an image by name or folder, from anywhere. */
  findImage(){
   const images=this.snapshot.images.filter(image=>!image.missing);
-  if(!images.length){new Notice('This vault has no images yet.');return;}
+  if(!images.length){say('This vault has no images yet.');return;}
   new ImagePicker(this.app,images,image=>`${this.scene.caption(image.id)} — ${image.path}`,image=>this.reveal(image.id)).open();
  }
  /** Bring one image into view from anywhere. An exploration that does not hold it is left
@@ -496,8 +557,8 @@ export class ImageGraphView extends ItemView {
   return null;
  }
  private createRegion(imageId:string,shape:RegionShape){const region:RegionRecord={id:this.host.freshId('regions'),imageId,label:'Region',shape,properties:{}};this.mode='select';this.draft=null;this.run(async()=>{await this.host.saveRegion(region);this.select({endpoint:{imageId,regionId:region.id}});this.openInspector();});}
- private finishPolygon(){const polygon=this.polygon;if(polygon&&polygon.points.length>=3){const points=polygon.points,area=Math.abs(points.reduce((sum,p,i)=>{const q=points[(i+1)%points.length];return sum+p.x*q.y-q.x*p.y;},0))/2;if(area<.00001){new Notice('Choose polygon corners that enclose an area.');return;}this.createRegion(polygon.imageId,{type:'polygon',points:[...points]});}else new Notice('Select at least three polygon points.');}
- private connect(endpoint:Endpoint){const source=this.pending;if(!source){this.draft={kind:'connect',source:endpoint};this.schedule();return;}if(source.imageId===endpoint.imageId&&source.regionId===endpoint.regionId){new Notice('Choose a different endpoint.');return;}const edge:EdgeRecord={id:this.host.freshId('edges'),source,target:endpoint,direction:'none',properties:{relation:'related to'}};this.draft=null;this.mode='select';this.run(async()=>{await this.host.saveEdge(edge);this.select({edge});this.openInspector();});}
+ private finishPolygon(){const polygon=this.polygon;if(polygon&&polygon.points.length>=3){const points=polygon.points,area=Math.abs(points.reduce((sum,p,i)=>{const q=points[(i+1)%points.length];return sum+p.x*q.y-q.x*p.y;},0))/2;if(area<.00001){say('Choose polygon corners that enclose an area.');return;}this.createRegion(polygon.imageId,{type:'polygon',points:[...points]});}else say('Select at least three polygon points.');}
+ private connect(endpoint:Endpoint){const source=this.pending;if(!source){this.draft={kind:'connect',source:endpoint};this.schedule();return;}if(source.imageId===endpoint.imageId&&source.regionId===endpoint.regionId){say('Choose a different endpoint.');return;}const edge:EdgeRecord={id:this.host.freshId('edges'),source,target:endpoint,direction:'none',properties:{relation:'related to'}};this.draft=null;this.mode='select';this.run(async()=>{await this.host.saveEdge(edge);this.select({edge});this.openInspector();});}
  private beginConnect(endpoint?:Endpoint){this.cancel();this.mode='connect';this.draft=endpoint?{kind:'connect',source:endpoint}:null;this.schedule();}
  private setMode(mode:Mode){this.cancel();this.mode=mode;this.canvas.focus();this.schedule();}
  private cancel(){this.clearLongPress();this.drag=null;this.draft=null;this.hover=null;this.hoverPoint=null;this.hoverRead=null;this.grip=null;this.mode='select';this.space=false;this.pointers.clear();this.pinch=null;this.schedule();}
@@ -531,6 +592,8 @@ export class ImageGraphView extends ItemView {
    case'expand':return this.expandImages([...this.selected]);
    case'pin':return this.pinImages([...this.selected]);
    case'properties':return this.openInspector();
+   case'save':return this.saveExploration();
+   case'open':return this.pickExploration();
    case'home':return this.exploration?this.exitExploration():this.fit();
    case'zoom':return this.zoomPreset(command.to);
    case'finish':if(this.mode==='polygon')this.finishPolygon();return;
@@ -551,7 +614,7 @@ export class ImageGraphView extends ItemView {
   const from=[...this.selected].map(id=>this.positions.get(id)).filter((r):r is Rect=>!!r).at(-1);
   if(!from)return this.nudge(dx,dy);
   const next=neighbourInDirection(from,this.scene.shownRects(),Math.sign(dx),Math.sign(dy));
-  if(!next){new Notice('No image that way.');return;}
+  if(!next){say('No image that way.');return;}
   this.setSelection(imageSelection(far?[...this.selected,next]:[next]));
   const r=this.positions.get(next);if(r)this.bringIntoView(r);
   this.openInspectorIfOpen();this.schedule();
@@ -576,7 +639,7 @@ export class ImageGraphView extends ItemView {
  private saveMoved(moved:readonly ImageRecord[]){this.run(async()=>{try{await this.host.updateImages(moved);}catch(error){this.refresh();throw error;}});}
  private zoomPreset(to:'reset'|'all'|'selection'){
   if(to==='all')return this.fit();
-  if(to==='selection'){const band=this.scene.bounds(this.selected);if(!band)return void new Notice('Select an image to zoom to it.');return this.fit(band);}
+  if(to==='selection'){const band=this.scene.bounds(this.selected);if(!band)return void say('Select an image to zoom to it.');return this.fit(band);}
   const r=this.canvas.getBoundingClientRect();this.zoomAt(1/this.camera.scale,{x:r.left+r.width/2,y:r.top+r.height/2});
  }
  private showShortcuts(){
@@ -643,6 +706,11 @@ export class ImageGraphView extends ItemView {
   }
   if(everything){
    section();
+   if(ex){this.explorationItems(item);section();}
+   item('Open a saved exploration…','bookmark',()=>this.pickExploration());
+   const left=this.host.leftOnes.list;
+   if(left.length)item(left.length===1?`Go back to ${this.leftName(left[0])}`:'Go back to an exploration you left…','undo',()=>this.pickLeft());
+   section();
    if(ex)item('Back to the vault','arrow-left',()=>this.exitExploration());
    item('Fit everything','maximize',()=>this.fit());
    if(this.selected.size)item('Zoom to the selection','zoom-in',()=>this.zoomPreset('selection'));
@@ -658,12 +726,14 @@ export class ImageGraphView extends ItemView {
    if(!ex)item(this.selected.size?`Return ${this.selected.size===1?'this image':`these ${this.selected.size} images`} to the grid`:'Return every moved image to the grid','layout-grid',()=>this.returnToGrid(this.selected.size?[...this.selected]:undefined));
    const block=this.viewBlock(hit);
    if(ex&&block){
-    item('Copy this view as a note block','copy',()=>this.run(async()=>{await navigator.clipboard.writeText(block);new Notice('Block copied. Paste it into any note.');}));
-    item('Add this view to a note…','file-plus',()=>this.run(async()=>{const path=await this.host.insertNoteBlock(block);if(path)new Notice(`Added to ${path}.`);}));
+    item('Copy this view as a note block','copy',()=>this.run(async()=>{await navigator.clipboard.writeText(block);say('Block copied. Paste it into any note.');}));
+    item('Add this view to a note…','file-plus',()=>this.run(async()=>{const path=await this.host.insertNoteBlock(block);if(path)say(`Added to ${path}.`);}));
    }
   }
   section();
   // The time comes before the names, because a phone cuts the end of a long line. A step that is refused says why when it is chosen.
+  const {back}=this.host.explorations;
+  if(back&&everything)item(back.label,'archive-restore',()=>this.putBack(back));
   for(const direction of ['undo','redo'] as const){
    const step=this.host.nextStep(direction);if(!step)continue;
    const what=step.what.length>44?`${step.what.slice(0,43)}…`:step.what;
@@ -678,7 +748,7 @@ export class ImageGraphView extends ItemView {
  }
  private returnToGrid(ids?:readonly string[]){this.run(async()=>{
   const released=await this.host.unpinImages(ids);
-  new Notice(released?`${released.toLocaleString()} image${released===1?'':'s'} returned to the grid.`:'No image is out of the grid.');
+  say(released?`${released.toLocaleString()} image${released===1?'':'s'} returned to the grid.`:'No image is out of the grid.');
  });}
  /** In the vault the current graph IS the whole vault, so that pair collapses to one entry. */
  private exportMenu(item:(label:string,icon:string,callback:()=>void)=>void){
@@ -702,8 +772,8 @@ export class ImageGraphView extends ItemView {
  private removeSelected(){const s=this.selection;
   if(s.kind==='edge')this.run(()=>this.host.deleteEdge(s.id));
   else if(s.kind==='region')this.run(()=>this.host.deleteRegion(s.regionId));
-  else if(this.selected.size)new Notice(`Delete removes a region or a connection. ${this.selected.size===1?'That image stays':`Those ${this.selected.size} images stay`} in the vault.`,6000);
-  else new Notice('Select a region or connection to delete.');
+  else if(this.selected.size)say(`Delete removes a region or a connection. ${this.selected.size===1?'That image stays':`Those ${this.selected.size} images stay`} in the vault.`,{ms:6000});
+  else say('Select a region or connection to delete.');
  }
  private openInspector(){this.inspector.removeClass('is-hidden');this.renderInspector();}
  private toggleInspector(){if(this.inspector.hasClass('is-hidden'))this.openInspector();else{this.metadataTicket++;this.inspector.addClass('is-hidden');}}
@@ -816,33 +886,34 @@ export class ImageGraphView extends ItemView {
    if(edge)return this.exploreImages([...new Set([edge.source.imageId,edge.target.imageId])]);
   }
   if(this.selected.size)this.exploreImages([...this.selected]);
-  else new Notice('Choose an image to explore its connections, or use the arrow beside the button to choose a relation.',7000);
+  else say('Choose an image to explore its connections, or use the arrow beside the button to choose a relation.',{ms:7000});
  }
  exploreImage(imageId:string){this.exploreImages([imageId]);}
  /** One picture, the two a connection joins, or every picture of a selection. */
  exploreImages(imageIds:readonly string[]){
-  const next=Exploration.fromImages(this.snapshot,imageIds,this.exploration?.savedCamera??{...this.camera});
+  const next=Exploration.fromImages(this.snapshot,imageIds,this.home());
   if(!next)return;
-  this.cancel();
+  this.leave();this.cancel();
   this.exploration=next;
-  this.setSelection(imageSelection(next.roots));this.depthSelect.value='1';this.relationSelect.value='';this.rebuild(true);
+  this.setSelection(imageSelection(next.roots));this.depthSelect.value='1';this.relationSelect.value='';this.rebuild(true);this.clean=next.arrangement();
+  if(next.leftOut)say(limitText(0,next.leftOut),{ms:8000});
  }
  /** Everything one relation joins, as a graph. There is no starting image and no hop count:
   * a relation is a shape the whole vault has, not a view from one picture. */
  exploreRelation(relation:string){
   if(!relation)return;
-  const next=Exploration.fromRelation(this.snapshot,relation,this.exploration?.savedCamera??{...this.camera});
-  if(!next){new Notice(`Nothing is connected by “${relation}”.`);return;}
-  this.cancel();
+  const next=Exploration.fromRelation(this.snapshot,relation,this.home());
+  if(!next){say(`Nothing is connected by “${relation}”.`);return;}
+  this.leave();this.cancel();
   this.exploration=next;
   this.setSelection(NOTHING);this.relationSelect.value=relation;
-  this.rebuild(true);
+  this.rebuild(true);this.clean=next.arrangement();
  }
  /** Explore whatever is chosen: an image, the relation of a chosen connection, or a relation
   * picked from a list when nothing is chosen at all. */
  exploreRelationPicker(){
   const names=relationNames(this.snapshot);
-  if(!names.length){new Notice('No connection carries a relation yet.');return;}
+  if(!names.length){say('No connection carries a relation yet.');return;}
   new RelationPicker(this.app,names,this.snapshot,name=>this.exploreRelation(name)).open();
  }
  setDepth(depth:number){const ex=this.exploration;if(!ex)return;ex.setDepth(depth);this.depthSelect.value=String(ex.depth);this.rebuild(true);}
@@ -859,7 +930,233 @@ export class ImageGraphView extends ItemView {
   const release=ids.every(id=>ex.pinned.has(id));for(const id of ids)if(release||!ex.pinned.has(id))ex.togglePin(id);this.schedule();}
  private rebuild(refit:boolean){if(!this.exploration)return;
   this.scene.rebuildExploration();if(refit)this.fit();this.schedule();}
- exitExploration(){const ex=this.exploration;if(!ex)return;this.camera={...ex.savedCamera};this.exploration=null;this.setSelection(keepImages(this.selection));this.cancel();this.schedule();}
+ exitExploration(){const ex=this.exploration;if(!ex)return;this.leave();this.exploration=null;if(ex.savedCamera)this.camera={...ex.savedCamera};else this.fit();this.setSelection(keepImages(this.selection));this.cancel();this.schedule();}
+
+ // ---- saved explorations -----------------------------------------------------------------
+
+ get exploring(){return this.exploration!==null;}
+ /** Where the whole vault was looked at, to go back to. Null when this tab opened inside an exploration. */
+ private home():Camera|null{return this.exploration?this.exploration.savedCamera:this.initialized?{...this.camera}:null;}
+ private get whole(){return !this.host.damagedFiles().length;}
+ private get changed(){return !!this.exploration&&this.exploration.arrangement()!==this.clean;}
+ private savedNow(ex:Exploration):SavedExploration{return ex.toSaved(this.snapshot,this.selection,this.inView,this.whole);}
+ private kept():Kept|null{
+  const ex=this.exploration;if(!ex)return this.restoring;
+  return{text:writeBlock(this.savedNow(ex)),...(this.note??{}),...(this.changed?{changed:true}:{})};
+ }
+ /** Obsidian keeps this with its tabs, so a restart, an update and a reopened tab bring the exploration back, saved or not. */
+ getState():Record<string,unknown>{
+  const exploration=this.kept();
+  return{...super.getState(),...(exploration?{exploration}:{})};
+ }
+ async setState(state:unknown,result:ViewStateResult):Promise<void>{
+  await super.setState(state,result);
+  const kept=isRecord(state)?readKept(state.exploration):null;if(!kept)return;
+  this.restoring=kept;const shows=this.shows;
+  // Not awaited: Obsidian waits for this call before it shows the other tabs.
+  void this.host.whenRead().then(()=>{
+   if(!this.active||this.restoring!==kept)return;
+   this.restoring=null;
+   if(shows!==this.shows||this.exploration||!this.showKept(kept,'this tab was last open'))this.host.leftOnes.add(kept);
+   // The app or the plugin closed this tab, and not the person.
+   else this.host.leftOnes.forget(kept.text,kept.path);
+  });
+ }
+ /** Ask Obsidian to write the tabs when what this one would keep has changed. It waits for a pause by itself. */
+ private keepState(){
+  if(this.drag||this.pinch||this.restoring)return;
+  const ex=this.exploration,{x,y,scale}=this.camera,state=ex?[ex.arrangement(),ex.roots.join(),x,y,scale,this.selection.kind,[...this.selected].join(),this.note?.path].join():'';
+  if(state===this.keptState)return;
+  this.keptState=state;void this.app.workspace.requestSaveLayout();
+ }
+
+ /**
+  * Before another exploration or the vault takes its place. What the note does not have goes to the
+  * list of explorations to go back to. A saved one that nobody changed does not: it would only
+  * stand before an arrangement that has no other copy.
+  */
+ private leave(){
+  const ex=this.exploration,{note}=this,standing=note&&!this.app.vault.getAbstractFileByPath(note.path)?'gone':this.standing;
+  if(ex){
+   const kept=this.kept()!,clean=ex.arrangement();
+   if(!note){const idle=clean===this.clean;this.tellLeft(idle?{...kept,idle}:kept,ex.pinned.size>0?'The exploration you left has no name, so it is not saved.':'');}
+   else if(!this.saving&&(standing!=='same'||this.changed))this.tellLeft({...kept,changed:true},standing==='gone'?`The note of “${baseName(note.path)}” is deleted, so what you left is not saved.`:standing==='different'?`The note of “${baseName(note.path)}” has a different version. What you left is not in it.`:`“${baseName(note.path)}” has changes that are not saved.`);
+   else void this.leftSaved(ex,note,kept,clean);
+  }
+  this.shows++;this.note=null;this.news=null;this.standing='same';this.wanted=null;
+ }
+ /** It looked saved, or a save was under way. Look at the note once the saves are done: a sync can have changed it a moment ago. */
+ private async leftSaved(ex:Exploration,note:{path:string;base:string},kept:Kept,clean:string){
+  await this.saves;
+  const last=this.written.get(ex)??{...note,clean},block=await this.host.explorations.blockAt(last.path).catch(()=>null);
+  if(block===last.base&&last.clean===clean)return;
+  this.tellLeft({text:kept.text,path:last.path,base:last.base,changed:true},`What you left of “${baseName(last.path)}” is not in its note.`);
+ }
+ private tellLeft(kept:Kept,text:string){
+  this.host.leftOnes.add(kept);
+  if(text)this.host.tellLeft(text,'Go back to it',()=>this.active?this.goBack(kept):this.host.goBack(kept));
+ }
+ private leftName(kept:Kept):string{return kept.path?`“${baseName(kept.path)}”`:aboutOf(readBlock(kept.text).saved);}
+ private pickLeft(){
+  const {list}=this.host.leftOnes;if(list.length<2){this.run(async()=>this.goBack());return;}
+  new LeftPicker(this.app,list.map(kept=>{const {places}=readBlock(kept.text).saved,pins=places.filter(place=>place.pinned).length;return{kept,name:sentence(this.leftName(kept)),about:`${places.length} image${places.length===1?'':'s'}${pins?`, ${pins} pinned`:''}${kept.path?', changes not saved':', no name'}`};}),kept=>this.run(async()=>this.goBack(kept))).open();
+ }
+ /** To the one that was left last, or to this one. */
+ goBack(kept:Kept|undefined=this.host.leftOnes.list[0]){
+  if(!kept)throw new Error('There is no exploration to go back to.');
+  if(!this.showKept(kept,'you left it'))throw new Error(nothingOf(readBlock(kept.text).saved));
+  this.host.leftOnes.take(kept);this.canvas.focus();
+ }
+ private showKept(kept:Kept,since:string):boolean{
+  const {saved}=readBlock(kept.text);
+  if(!this.show(saved,kept.path!==undefined&&kept.base!==undefined?{path:kept.path,base:kept.base}:null,since))return false;
+  if(kept.changed||(!kept.path&&!kept.idle))this.clean='';
+  this.checkNoteSoon();return true;
+ }
+ /** Put a saved exploration on screen, on the graph as it is now. False when nothing it starts from is there. */
+ private show(saved:SavedExploration,note:{path:string;base:string}|null,since:string,more='',complete=true):boolean{
+  const home=this.home();this.scene.refresh();
+  const next=Exploration.fromSaved(this.snapshot,saved,home);if(!next)return false;
+  this.leave();this.cancel();this.exploration=next;this.note=note;
+  this.scene.moved();this.renderer.invalidate();this.clean=next.arrangement();
+  this.setSelection(next.selectionIn(this.snapshot,saved));this.depthSelect.value=String(next.depth);this.fillRelations();this.openInspectorIfOpen();
+  const news=next.news(this.snapshot,saved,complete),renamedRelation=next.renamedRelation?`No connection is labelled “${next.relation}” now. These are the ones that were.`:'';
+  const text=[renamedRelation,newsText(news,since,id=>this.scene.caption(id),this.whole),limitText(next.graph.beyond),more].filter(Boolean).join(' ');
+  this.news=text?{text,images:news.images,gone:this.whole&&news.away.length>0&&next.gone(this.snapshot).length>0}:null;
+  this.look(saved.view);this.schedule();return true;
+ }
+ /** Look at what was in view before, or at everything when none of it is there. */
+ private look(view:Rect|null){
+  const width=this.canvas.clientWidth,height=this.canvas.clientHeight;
+  if(!this.initialized||width<MIN_VIEWPORT||height<MIN_VIEWPORT){this.wanted=view;this.initialized=false;return;}
+  this.wanted=null;
+  if(view&&[...this.positions.values()].some(r=>overlaps(r,view))){this.camera=cameraOver(view,{width,height});this.opened={view,camera:this.camera};this.schedule();}else this.fit();
+ }
+
+ /** Every saved exploration, to search by name. */
+ pickExploration(){this.run(async()=>{
+  const items=await this.host.explorations.list();
+  if(!items.length){say('No exploration is saved yet. Explore an image, and give that exploration a name.',{ms:7000});return;}
+  new ExplorationPicker(this.app,items,item=>this.run(()=>this.openNote(item.path))).open();
+ });}
+ async openNote(path:string):Promise<void>{
+  const shows=++this.shows;await this.host.whenRead();
+  const note=await this.host.explorations.read(path);
+  if(!this.active||shows!==this.shows)return;
+  const more=note.closed?'The note stops in the middle, so a part can be missing.':note.unread?`${note.unread} ${note.unread===1?'line':'lines'} of the note cannot be used. ${note.unread===1?'It stays':'They stay'} there.`:'';
+  if(!this.show(note.saved,{path:note.path,base:note.base},'you saved it',more,!more))throw new Error(`${nothingOf(note.saved)} The note “${note.name}” is not changed.`);
+  this.canvas.focus();
+ }
+ /** A block that somebody copied into another note. It has no name until it is saved. */
+ async openBlock(source:string):Promise<void>{
+  const shows=++this.shows;await this.host.whenRead();if(!this.active||shows!==this.shows)return;
+  const {saved,unread}=readBlock(source);if(!this.show(saved,null,'it was saved','',!unread.length))throw new Error(nothingOf(saved));
+  this.canvas.focus();
+ }
+ /** What is saved is what was on screen at the press, also when the person leaves before the turn of this save comes. */
+ saveExploration(){
+  const ex=this.exploration,{note}=this;
+  if(!ex){say('Explore an image first. Then you can save the exploration.');return;}
+  if(!note){this.nameExploration();return;}
+  const saved=this.savedNow(ex),clean=ex.arrangement(),turn=this.saves.then(()=>this.saveNow(ex,note,saved,clean));
+  this.saving++;this.saves=turn.catch(()=>undefined).finally(()=>{this.saving--;});this.run(()=>turn);
+ }
+ private async saveNow(ex:Exploration,pressed:{path:string;base:string},saved:SavedExploration,clean:string){
+  // The save before this one can have left a newer base, with the exploration on screen or after it left.
+  const note=this.exploration===ex&&this.note?this.note:this.written.get(ex)??pressed,{explorations}=this.host,name=baseName(note.path);
+  let result=await explorations.save(note.path,note.base,saved);
+  // Each question is about one version. When another one arrives while the person reads, that is another question.
+  for(let again=false;'other' in result;again=true){
+   const {other}=result,free=await explorations.freeName(name),choice=await new Promise<Choice>(answer=>{new DifferentModal(this.app,name,free,again,answer).open();});
+   if(!choice)return;
+   result=choice==='both'?await explorations.create(free,saved,note.base):await explorations.save(note.path,other,saved);
+  }
+  const before=ex.origin;this.adopt(ex,saved,clean,result);
+  // A note that was cut short is whole now, so the offer to put it back is not true any more.
+  unsay(result.path);
+  say([result.again?`The note of “${name}” had been deleted. It is saved again.`:`Saved “${baseName(result.path)}”.`,this.savedWords(ex,saved,before)].filter(Boolean).join(' '),this.wayBack('Put back the version before',result.back));
+ }
+ /** What a save does with images that are not on screen, when it is not what the last save did. */
+ private savedWords(ex:Exploration,saved:SavedExploration,before:SavedExploration|null):string{
+  const kept=(of:SavedExploration|null)=>(of?.places??[]).filter(place=>place.kept&&!(place.id&&ex.positions.has(place.id))).map(place=>place.path),was=new Set(kept(before)),now=kept(saved);
+  const hidden=now.some(path=>!was.has(path))?`${now.length} ${now.length===1?'image is':'images are'} not on screen now. The note keeps ${now.length===1?'its place':'their places'}.`:'';
+  return[hidden,limitText(ex.graph.beyond,ex.leftOut)].filter(Boolean).join(' ');
+ }
+ /** Ask for a name and save under it. The old note, if there is one, stays as it is. */
+ nameExploration(){
+  const ex=this.exploration;if(!ex||this.asking)return;
+  this.asking=true;
+  const first=this.note?baseName(this.note.path):ex.relation??(ex.roots.length>2?`${baseName(this.scene.images.get(ex.roots[0])?.path??'')} and ${ex.roots.length-1} more`:listNames(ex.roots.map(id=>baseName(this.scene.images.get(id)?.path??''))));
+  this.run(async()=>{
+   let name;try{name=await this.host.explorations.freeName(first);}catch(error){this.asking=false;throw error;}
+   new NameModal(this.app,'Save this exploration','Save',name,'It is a note, so you can link to it. It keeps your arrangement. Images and connections are always shown as they are now.',async typed=>{
+    const saved=this.savedNow(ex),clean=ex.arrangement(),result=await this.host.explorations.create(typed,saved,this.exploration===ex?this.note?.base:undefined);
+    const before=ex.origin;this.adopt(ex,saved,clean,result);say([`Saved “${baseName(result.path)}”.`,this.savedWords(ex,saved,before)].filter(Boolean).join(' '));
+   },()=>{this.asking=false;this.canvas.focus();}).open();
+  });
+ }
+ /** The exploration on screen is now the one in this note, unless something else is on screen by now. */
+ private adopt(ex:Exploration,saved:SavedExploration,clean:string,{path,base}:SavedNote){
+  this.written.set(ex,{path,base,clean});
+  if(this.exploration!==ex)return;
+  ex.origin=saved;this.note={path,base};this.clean=clean;this.standing='same';this.news=null;this.schedule();
+ }
+ private renameExploration(){
+  const {note}=this;if(!note)return;const name=baseName(note.path);
+  new NameModal(this.app,'Rename this exploration','Rename',name,'Links to it follow the new name.',async typed=>{const at=this.note===note?note.path:this.note?.path??note.path;const back=await this.host.explorations.rename(at,typed);this.schedule();if(back)say(`“${name}” has a new name.`,this.wayBack('Put back the old name',back));},()=>this.canvas.focus()).open();
+ }
+ private removeExploration(){this.run(async()=>{
+  const {note}=this;if(!note)return;const name=baseName(note.path),back=await this.host.explorations.remove(note.path);
+  say(`“${name}” is removed. It stays on screen until you leave it.`,this.wayBack('Put it back',back));
+ });}
+ /** A button that does its work also when this tab is closed by then. */
+ private wayBack(label:string,back?:WayBack){return back?{label,stays:'back',action:()=>this.sayBack(back)}:{};}
+ private async sayBack(back:WayBack){say(await back.run(),{stays:'back',ms:6000});}
+ private putBack(back:WayBack){this.run(()=>this.sayBack(back));}
+ private linkToExploration(){this.run(async()=>{
+  const file=this.note&&this.app.vault.getFileByPath(this.note.path);if(!file)throw new Error('The note of this exploration is not there any more.');
+  await navigator.clipboard.writeText(this.app.fileManager.generateMarkdownLink(file,''));say('Link copied. Paste it into any note.');
+ });}
+ private explorationItems(item:(label:string,icon:string,callback:()=>void)=>void){
+  const {note}=this;
+  const ex=this.exploration;if(!ex)return;
+  item(note?'Save this exploration':'Save this exploration…','save',()=>this.saveExploration());
+  if(!note)return;
+  const gone=this.whole?ex.gone(this.snapshot):[];if(gone.length)item(`Forget ${gone.length===1?`“${baseName(gone[0].path)}”, which is`:`${gone.length} images that are`} not in the vault`,'eraser',()=>this.forgetGone());
+  item('Save under another name…','copy-plus',()=>this.nameExploration());
+  if(this.standing==='gone')return;
+  item('Open the saved version again','rotate-ccw',()=>this.run(()=>this.openNote(note.path)));
+  item('Copy a link to this exploration','link',()=>this.linkToExploration());
+  item('Open the note of this exploration','file-text',()=>this.run(()=>this.app.workspace.openLinkText(note.path,'',true)));
+  item('Rename this exploration…','pencil',()=>this.renameExploration());
+  item('Remove this exploration','trash-2',()=>this.removeExploration());
+ }
+ /** The saved exploration names images that do not come back. The next save writes it without them. */
+ private forgetGone(){
+  const ex=this.exploration;if(!ex)return;const refs=ex.gone(this.snapshot);
+  ex.forgetGone(this.snapshot);this.news=null;this.scene.moved();this.renderer.invalidate();this.setSelection(keepImages(this.selection));this.schedule();
+  say(`This exploration does not name ${listNames(refs.map(ref=>baseName(ref.path)))} any more.${this.note?' Save it to keep that.':''}`);
+ }
+ private checkNoteSoon(){this.win.clearTimeout(this.checkTimer);this.checkTimer=this.win.setTimeout(()=>{void this.checkNote();},300);}
+ private async checkNote(){
+  const {note}=this;if(!note)return;
+  let block:string|null;try{block=await this.host.explorations.blockAt(note.path);}catch{return;}
+  if(this.note!==note||!this.exploration)return;
+  // The block of this tab is the one it read or wrote itself. Any other one is another version, also when the person put it back, and a save asks.
+  this.standing=block===note.base?'same':this.app.vault.getAbstractFileByPath(note.path)?'different':'gone';this.schedule();
+ }
+ private syncCard(){
+  const ex=this.exploration,{note,news}=this,state=!note?'':this.standing==='gone'?'Note deleted':this.standing==='different'?'There is a different version':this.changed?'Changes not saved':'';
+  const key=ex?JSON.stringify([note?.path,state,news]):'';if(key===this.renderedCard)return;
+  this.renderedCard=key;this.card.toggleClass('is-hidden',!ex);if(!ex)return;
+  this.cardName.setText(note?baseName(note.path):'');this.cardName.toggleClass('is-hidden',!note);this.cardState.setText(state);this.cardState.toggleClass('is-hidden',!state);
+  this.cardSave.setText(note?'Save':'Save exploration');
+  this.cardNews.empty();this.cardNews.toggleClass('is-hidden',!news);if(!news)return;
+  this.cardNews.createSpan({text:news.text});
+  if(news.gone)this.cardNews.createEl('button',{text:'Forget what is not in the vault'}).onclick=()=>this.forgetGone();
+  if(news.images.length)this.cardNews.createEl('button',{text:news.images.length===1?'Select the new image':'Select the new images'}).onclick=()=>{this.setSelection(imageSelection(news.images.filter(id=>this.positions.has(id))));const box=this.scene.bounds(this.selected);if(box&&![...this.selected].some(id=>overlaps(this.positions.get(id)!,this.viewRect(this.canvas.clientWidth,this.canvas.clientHeight))))this.fit();this.openInspectorIfOpen();this.canvas.focus();this.schedule();};
+  this.cardNews.createEl('button',{text:'\u2715',attr:{'aria-label':'Close this message'}}).onclick=()=>{this.news=null;this.canvas.focus();this.schedule();};
+ }
  private fit(box?:Rect|null){
   const anchor=this.exploration?.anchor??null;const root=!box&&anchor?this.positions.get(anchor):null;
   box=box??this.scene.bounds(this.positions.keys());

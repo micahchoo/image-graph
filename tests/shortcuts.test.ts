@@ -51,3 +51,14 @@ describe('canvas shortcuts', () => {
   expect(swallows({kind:'cancel'})).toBe(false);
  });
 });
+
+it('works on a keyboard with other letters, by the place of the key', () => {
+ expect(press('ы',{code:'KeyS'})).toEqual({kind:'save'}); expect(press('я',{code:'KeyZ',ctrlKey:true})).toEqual({kind:'undo'}); expect(press('σ',{code:'KeyS'})).toEqual({kind:'save'});
+ // A key can give a sign that joins the letter before it, or two letters at once.
+ for (const key of ['े','ि','श्र','س']) expect(press(key,{code:'KeyS'})).toEqual({kind:'save'}); expect(press('०',{code:'Digit0'})).toEqual({kind:'home'}); expect(press('Dead',{code:'KeyS'})).toBeNull();
+ // Latin letters say what they are, wherever they stand.
+ expect(press('o',{code:'KeyS'})).toEqual({kind:'open'}); expect(press('w',{code:'KeyZ',ctrlKey:true})).toBeNull(); expect(press('é',{code:'Digit2'})).toBeNull();
+});
+it('does not save or open again while the key is held', () => {
+ expect(press('s',{repeat:true})).toBeNull(); expect(press('o',{repeat:true})).toBeNull(); expect(press('ArrowLeft',{repeat:true})).toMatchObject({kind:'nudge'}); expect(press('z',{ctrlKey:true,repeat:true})).toEqual({kind:'undo'});
+});

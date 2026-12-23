@@ -4,10 +4,13 @@ export class Vault {
  files = new Map<string, File>(); folders = new Set<string>(); writes: string[] = [];
  /** Paths on the disk that Obsidian has not listed yet, as when a sync has just written them. */
  unlisted: string[] = [];
- adapter = {list: async (folder: string) => ({files: [...this.files.keys(), ...this.unlisted].filter(path => path.slice(0, path.lastIndexOf('/')) === folder), folders: []})};
+ adapter = {list: async (folder: string) => ({files: [...this.files.keys(), ...this.unlisted].filter(path => path.slice(0, path.lastIndexOf('/')) === folder), folders: []}),
+  exists: async (path: string) => this.files.has(path), read: async (path: string) => this.files.get(path)!.text, readBinary: async (path: string) => this.readBinary(this.files.get(path)!)};
  getFiles() {return [...this.files.values()];}
  getAbstractFileByPath(path: string) {return this.files.get(path) ?? (this.folders.has(path) ? {path} : null);}
- async read(file: File) {return file.text;}
+ /** Obsidian gives the text without a byte order mark here, and with it in `process`. */
+ async read(file: File) {return file.text.replace(/^\uFEFF/, '');}
+ async cachedRead(file: File) {return file.text;}
  async readBinary(file: File) {return (file.bytes ?? new TextEncoder().encode(file.text)).buffer;}
  async createFolder(path: string) {if (this.folders.has(path)) throw new Error('exists'); this.folders.add(path);}
  async create(path: string, text: string) {if (this.files.has(path)) throw new Error('exists'); this.writes.push(path); return this.put(path, text);}

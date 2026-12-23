@@ -9,10 +9,16 @@ export type Command=
  |{kind:'mode';mode:'rect'|'polygon'|'move'}
  |{kind:'connect'}|{kind:'explore'}|{kind:'expand'}|{kind:'pin'}|{kind:'properties'}
  |{kind:'home'}|{kind:'zoom';to:'reset'|'all'|'selection'}
- |{kind:'finish'}|{kind:'delete'}|{kind:'menu'}|{kind:'help'}|{kind:'undo'}|{kind:'redo'}
+ |{kind:'save'}|{kind:'open'}|{kind:'finish'}|{kind:'delete'}|{kind:'menu'}|{kind:'help'}|{kind:'undo'}|{kind:'redo'}
  |{kind:'nudge';dx:number;dy:number;far:boolean};
 
 const ARROWS:Record<string,[number,number]>={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
+
+/**
+ * The letter a key stands for. A keyboard for Cyrillic, Greek or Hebrew has no Latin letters, so its
+ * key answers by its place. A Latin letter says what it is, wherever the layout has put it.
+ */
+const letter=({key,code}:KeyboardEvent):string=>/^[^\p{ASCII}\p{Script=Latin}]+$/u.test(key)&&/^(Key[A-Z]|Digit0)$/.test(code??'')?code.replace(/^Key|^Digit/,'').toLowerCase():key.toLowerCase();
 
 /** The keystroke a canvas event asks for, or null when the canvas should not answer it.
  * Space is excluded here: it is held, not pressed, so the view tracks it directly. */
@@ -20,11 +26,11 @@ export function commandFor(event:KeyboardEvent):Command|null{
  // The canvas is the editor here, so it answers the editor's chord. Every other chord
  // belongs to Obsidian, and a plugin command bound to Mod+Z would take it vault-wide.
  if(event.ctrlKey||event.metaKey){
-  if(!event.altKey&&event.key.toLowerCase()==='z')return{kind:event.shiftKey?'redo':'undo'};
+  if(!event.altKey&&letter(event)==='z')return{kind:event.shiftKey?'redo':'undo'};
   return null;
  }
  if(event.altKey)return null;
- const key=event.key.toLowerCase(),arrow=ARROWS[key];
+ const key=letter(event),arrow=ARROWS[key];
  // One command either way. What an arrow does is the tool's business, not the key's:
  // Navigate walks the selection from image to image, Move carries the images.
  if(arrow)return{kind:'nudge',dx:arrow[0]*(event.shiftKey?STRIDE:NUDGE),dy:arrow[1]*(event.shiftKey?STRIDE:NUDGE),far:event.shiftKey};
@@ -46,6 +52,9 @@ export function commandFor(event:KeyboardEvent):Command|null{
   case'x':return{kind:'expand'};
   case'p':return{kind:'pin'};
   case'i':return{kind:'properties'};
+  // A key that is held must not save thirty times, or type into the field that its first press opened.
+  case's':return event.repeat?null:{kind:'save'};
+  case'o':return event.repeat?null:{kind:'open'};
   case'0':return{kind:'home'};
   case'enter':return{kind:'finish'};
   case'delete':case'backspace':return{kind:'delete'};
@@ -58,7 +67,7 @@ export function commandFor(event:KeyboardEvent):Command|null{
 /** Commands that must not also reach Obsidian. */
 export function swallows(command:Command):boolean{
  return command.kind==='nudge'||command.kind==='delete'||command.kind==='menu'||command.kind==='help'||command.kind==='zoom'
-  ||command.kind==='undo'||command.kind==='redo';
+  ||command.kind==='undo'||command.kind==='redo'||command.kind==='save'||command.kind==='open';
 }
 
 /** The panel `?` opens. Every row names a key this file answers. */
@@ -92,6 +101,8 @@ export const SHORTCUTS:Array<{group:string;rows:Array<[string,string]>}>=[
   ['E','Explore the selected images and their connections'],
   ['X','Expand the neighbours of the selected images'],
   ['P','Pin the selected images, or unpin them when all are pinned'],
+  ['S','Save this exploration under a name, or save its changes'],
+  ['O','Open a saved exploration'],
   ['Right click, long press, Shift + F10','Actions for what is under the pointer'],
   ['Ctrl or ⌘ + Z','Undo the last change to the graph'],
   ['Ctrl or ⌘ + Shift + Z','Redo it'],

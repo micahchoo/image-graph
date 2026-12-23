@@ -2,6 +2,8 @@ import type {TFile} from 'obsidian';
 import type {JobState} from './jobs';
 import type {DamageReport, RepairResult} from './damage';
 import type {StepView} from './history';
+import type {ExplorationNotes} from './explorations';
+import type {Kept, LeftExplorations} from './exploration-session';
 
 /** Everything a companion note's frontmatter can hold. `properties.ts` is the only parser. */
 export type PropertyValue = string | number | boolean | null | PropertyValue[] | {[key: string]: PropertyValue};
@@ -102,6 +104,19 @@ export interface VaultDoors {
  seedDemo():Promise<void>;
 }
 
+/** Explorations a person named, one note each. */
+export interface SavedExplorations {
+ readonly explorations: ExplorationNotes;
+ /** The explorations a person left without a save, in any tab. */
+ readonly leftOnes: LeftExplorations;
+ /** Say what was left, with one button. Nothing is said while the plugin goes. */
+ tellLeft(text:string,label:string,action:()=>unknown):void;
+ /** Go back to one of them, in the graph tab that is open or in a new one. */
+ goBack(kept:Kept):Promise<void>;
+ /** Settles when the graph has been read from a vault that is listed. Before that every image looks gone. */
+ whenRead():Promise<void>;
+}
+
 /** Image Annotation, which may not be installed. Every door here is checked before it is shown. */
 export interface AnnotationBridge {
  /** Where Image Annotation attached a foreign region. Empty for one of ours. */
@@ -114,6 +129,6 @@ export interface AnnotationBridge {
  annotateInAnnotation(imageId:string):Promise<void>;
 }
 
-export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge {}
+export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge,SavedExplorations {}
 
 export function newId(prefix:string):string{return `${prefix}-${crypto.randomUUID()}`;}

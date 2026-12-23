@@ -1,3 +1,22 @@
+# 0.6.0
+
+Name an exploration, and open it again as you left it.
+
+- **Save** an exploration under a name (`S`). It keeps the images it starts from, the number of steps, the expanded neighbours, the place of each image, the pins, the relation filter, the selection with its path, and the part that was in view. Before, all of that was gone when you went back to the vault, started another exploration, closed the tab or restarted.
+- **Saved** in the toolbar (`O`) lists your explorations with the last changed first. Search by name or by the images they start from.
+- Each one is a note in `_Image Graph/Explorations`. You can link to it, embed it, write in it, rename it and move it like any note. It shows a picture of the exploration with a button that opens it.
+- Images and connections are always shown as they are now. When something is different since you saved, the graph says how many images, connections and regions are new, changed or not there now. It names the images that are not there now, and it can select the new ones. When the file of an image is gone, the graph says it until your next save, and you can remove that image from the exploration. The other images keep their places. An image that you renamed in Obsidian does too.
+- An image that is not on screen at a save, because its connections have not arrived or you chose fewer steps, keeps its place and its pin in the note. The message says how many there are.
+- An exploration that you did not save also stays in its tab after a restart or an update of the plugin. When you leave one or close its tab, **Go back** in the Actions menu opens it again, also after a restart. This device keeps the last ten.
+- A save over an older version, a new name and a removal can each be put back: with a button in the message, or with **Put back** in the Actions menu. That is possible until you do the next of these, or until the plugin or Obsidian restarts. When the note was changed since a save, it stays as it is, and the message says so. `Ctrl` or `⌘` + `Z` is for the graph only, as before.
+- When the note has another version than the one that this tab opened or saved, a save asks you: keep both, or replace the other version. If yet another version arrives while you read, it asks again.
+- A line in the block that the plugin cannot use stays in the note, and the rest opens. The next save writes it as a remark, so it has no effect later. A line with a setting that this version does not know stays as it is. A note that is cut short opens as far as it goes, and nothing is written to it.
+- When a save fails, for example because the disk is full, the message says whether the note is as it was, has another version, or may be cut short. For a note that may be cut short, **Put the note back** gives the text from before the save. The same button comes at the next start when Obsidian stopped while it wrote a note. The plugin never does this by itself, and it deletes no file that it could not finish.
+
+Also corrected: a graph block in a note could be drawn in dark colours and at the wrong width in a light theme. The letter keys of the graph did not work on keyboards that type other letters than Latin ones. They now work by the place of the key. This was tested with key events of Russian, Greek, Arabic, Thai, Hindi and Malayalam layouts, and not on real keyboards. Messages of the plugin now stand in one box, so that a button does not move when an older message goes away.
+
+An exploration shows at most 150 images, as before, and it now says how many are left out. The images that you pinned or had on screen stay when new ones arrive. Your data files have the same form as before. Tested in a desktop vault and in phone emulation. A real sync between two devices was not tested; the second device was an edit of the file. The full disk was imitated: Obsidian's own write was stopped in the middle. The stop of Obsidian was real: a write of its own was cut, and the app was killed.
+
 # 0.5.0
 
 Undo still works after a restart.

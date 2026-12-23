@@ -1,4 +1,4 @@
-import {MarkdownRenderChild, Plugin, Notice, TFile, TFolder, type TAbstractFile, normalizePath} from 'obsidian';
+import {MarkdownRenderChild, Plugin, TFile, TFolder, type TAbstractFile, normalizePath} from 'obsidian';
 import {GraphStore} from './store';
 import {ImageGraphView, VIEW_TYPE} from './view';
 import {GraphExporter} from './export';
@@ -8,10 +8,11 @@ import {SizeIndex} from './sizes';
 import {Jobs} from './jobs';
 import {DamageModal} from './damage-modal';
 import {UndoModal} from './undo-modal';
-import {DeviceShelf} from './undo-shelf';
-import type {Direction} from './history';
+import {DeviceList,DeviceShelf} from './undo-shelf';
+import {describeWhen, type Direction} from './history';
 import {renderEmbed, type EmbedHost} from './embed';
-import {EXTRACTED_ROOT, NOTES_ROOT, OLD_NOTES_ROOT, annotationLinks, regionNoteLink} from './links';
+import {EXTRACTED_ROOT, NOTES_ROOT, OLD_NOTES_ROOT, annotationLinks, baseName, regionNoteLink} from './links';
+import {say, unsay} from './say';
 import {DATA_ROOT, EXPORTS_ROOT, THUMBNAILS_ROOT, ensureFolder} from './folders';
 import {ANNOTATION_INDEX, annotationId, annotationPlugin, readAnnotationIndex} from './annotations';
 import {FuzzySuggestModal, type App} from 'obsidian';
@@ -29,6 +30,9 @@ class NotePicker extends FuzzySuggestModal<TFile>{
 }
 import {exploreSize} from './layout';
 import {mirrorInExplorer} from './explorer';
+import {ExplorationNotes} from './explorations';
+import {findBlock} from './saved-exploration';
+import {LeftExplorations,SleepingTabs,type Kept} from './exploration-session';
 import {isCatalogImage, stableId} from './catalog';
 import {extractionPath, findExtractionPosition, regionCrop} from './extraction';
 import {detached} from './dom';
@@ -38,6 +42,7 @@ import {type GraphHost, type ImageRecord, type RegionRecord, type EdgeRecord, ty
 const isImage=isCatalogImage;
 const extractionEdgeId=(imageId:string,regionId:string)=>`derived-${imageId}-${regionId}`;
 const errorMessage=(error:unknown)=>error instanceof Error?error.message:String(error);
+const letters=(n:number)=>`${n.toLocaleString()} character${n===1?'':'s'}`;
 
 export default class ImageGraphPlugin extends Plugin implements GraphHost {
  store!:GraphStore;
@@ -46,6 +51,10 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  overviewCache!:OverviewAtlas;
  sizes!:SizeIndex;
  jobs!:Jobs;
+ explorations!:ExplorationNotes;
+ leftOnes!:LeftExplorations;
+ /** The newest one that was left. */
+ get left():Kept|null{return this.leftOnes.list[0]??null;}
  private listeners=new Set<()=>void>();
  private jobListeners=new Set<()=>void>();
  private jobTimer:number|undefined;
@@ -64,7 +73,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  /** The damage a person was told about, so a reload that finds the same files says nothing. */
  private toldDamage='';
  private tellTimer:number|undefined;
- private damageNotice:Notice|null=null;
+ private damageText='';
  private window!:Window;
  /** Settles when the graph has been read from a vault that Obsidian has listed. Until then every picture looks gone. */
  private ready:()=>void=()=>{};
@@ -76,8 +85,12 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
 
  async onload(){
   this.window=this.app.workspace.containerEl.ownerDocument.defaultView??window;
-  this.store=new GraphStore(this.app,()=>this.changed(),new DeviceShelf(this.app,this.window.indexedDB),message=>new Notice(`Image Graph: ${message}`,12000));
+  this.store=new GraphStore(this.app,()=>this.changed(),new DeviceShelf(this.app,this.window.indexedDB),message=>say(`Image Graph: ${message}`,{ms:12000}));
   this.exporter=new GraphExporter(this.app);
+  // A note that is being written over, as it was. Not in the vault: a sync would carry it to a device where nothing is wrong.
+  const guard=new DeviceList(this.app,'writing',this.window.indexedDB);this.explorations=new ExplorationNotes(this.app,guard,Date.now,()=>this.run(()=>this.offerCutNotes()));this.register(()=>guard.close());
+  // On this device and not in a file: it is where a person was, and a sync must not carry it to another desk.
+  const left=new DeviceList(this.app,'left',this.window.indexedDB);this.leftOnes=new LeftExplorations(left);this.register(()=>left.close());
   this.thumbnails=new ThumbnailCache(this.app,this.app.workspace.containerEl.ownerDocument);
   /* Progress is not a change to the graph. Sending it down the data channel ran a full
    * refresh for every percent, inside draw(), once per visible image — the view redrew,
@@ -109,6 +122,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
     thumbnail:(image:ImageRecord,ready:()=>void,pixels?:number)=>this.thumbnail(image,ready,pixels),
     reveal:(path:string)=>this.revealPath(path),
     exploreRelation:async(relation:string)=>{(await this.openGraph()).exploreRelation(relation);},
+    openSaved:async(source:string)=>this.run(()=>this.openSaved(source,context.sourcePath)),
    };
    const embed=renderEmbed(element,source,host,element.ownerDocument);
    child.register(()=>embed.dispose());
@@ -120,17 +134,20 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.addCommand({id:'create-example-connections',name:'Create example connections between twelve images',callback:()=>this.run(()=>this.seedDemo())});
   this.addCommand({id:'find-image',name:'Find an image in the graph',callback:()=>this.run(async()=>(await this.openGraph()).findImage())});
   this.addCommand({id:'explore-relation',name:'Explore every connection of one relation',callback:()=>this.run(async()=>(await this.openGraph()).exploreRelationPicker())});
-  this.addCommand({id:'stop-background-work',name:'Stop background work',checkCallback:(checking)=>{if(!this.jobs?.busy||this.jobs.stopped)return false;if(!checking)this.run(async()=>{this.stopJobs();new Notice('Background work stopped. It resumes when you ask, or next time the plugin loads.');});return true;}});
+  this.addCommand({id:'open-exploration',name:'Open a saved exploration',callback:()=>this.run(async()=>(await this.openGraph()).pickExploration())});
+  this.addCommand({id:'save-exploration',name:'Save this exploration',checkCallback:(checking)=>{const view=this.app.workspace.getActiveViewOfType(ImageGraphView);if(!view?.exploring)return false;if(!checking)view.saveExploration();return true;}});
+  this.addCommand({id:'stop-background-work',name:'Stop background work',checkCallback:(checking)=>{if(!this.jobs?.busy||this.jobs.stopped)return false;if(!checking)this.run(async()=>{this.stopJobs();say('Background work stopped. It resumes when you ask, or next time the plugin loads.');});return true;}});
   this.addCommand({id:'resume-background-work',name:'Resume background work',checkCallback:(checking)=>{if(!this.jobs?.stopped)return false;if(!checking)this.run(async()=>this.resumeJobs());return true;}});
-  this.addCommand({id:'unpin-images',name:'Return every moved image to the grid',callback:()=>this.run(async()=>{const n=await this.unpinImages();new Notice(n?`${n.toLocaleString()} image${n===1?'':'s'} returned to the grid.`:'Every image is already in the grid.');})});
+  this.addCommand({id:'unpin-images',name:'Return every moved image to the grid',callback:()=>this.run(async()=>{const n=await this.unpinImages();say(n?`${n.toLocaleString()} image${n===1?'':'s'} returned to the grid.`:'Every image is already in the grid.');})});
   this.addCommand({id:'undo-graph-change',name:'Undo the last graph change',callback:()=>this.run(()=>this.undo())});
   this.addCommand({id:'redo-graph-change',name:'Redo the last graph change',callback:()=>this.run(()=>this.redo())});
-  this.addCommand({id:'remove-dangling-region-connections',name:'Remove connections to deleted Image Annotation regions',callback:()=>this.run(async()=>{const n=await this.store.removeDanglingRegionEdges();new Notice(n?`${n.toLocaleString()} connection${n===1?'':'s'} removed.`:'Every connection still has its region.');})});
+  this.addCommand({id:'remove-dangling-region-connections',name:'Remove connections to deleted Image Annotation regions',callback:()=>this.run(async()=>{const n=await this.store.removeDanglingRegionEdges();say(n?`${n.toLocaleString()} connection${n===1?'':'s'} removed.`:'Every connection still has its region.');})});
   this.addCommand({id:'show-damaged-files',name:'Show damaged data files',checkCallback:(checking)=>{if(!this.damagedFiles().length)return false;if(!checking)this.showDamage();return true;}});
   this.addCommand({id:'find-active-image',name:'Find the active image in the graph',checkCallback:(checking)=>{const file=this.app.workspace.getActiveFile();if(!file||!isImage(file.path))return false;if(!checking)this.run(()=>this.revealPath(file.path));return true;}});
   /* The file explorer is where a person already knows which picture they mean. Reaching it
    * in a workspace of twenty thousand had no answer but panning. */
   this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{
+   if(file instanceof TFile&&this.explorations.isNote(file)){menu.addItem(item=>item.setTitle('Open in image graph').setIcon('bookmark').onClick(()=>this.run(async()=>(await this.openGraph()).openNote(file.path))));return;}
    if(!(file instanceof TFile)||!isImage(file.path))return;
    menu.addItem(item=>item.setTitle('Find in image graph').setIcon('search').onClick(()=>this.run(()=>this.revealPath(file.path))));
    menu.addItem(item=>item.setTitle('Explore image connections').setIcon('compass').onClick(()=>this.run(async()=>{const view=await this.openGraph();const image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.exploreImage(image.id);})));
@@ -138,8 +155,12 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.registerEvent(this.app.vault.on('create',file=>this.scheduleRefresh(file)));
   this.registerEvent(this.app.vault.on('delete',file=>this.scheduleRefresh(file)));
   this.registerEvent(this.app.vault.on('modify',file=>{if(isImage(file.path)){this.thumbnails.invalidate(file.path);this.overviewCache.invalidate(file.path);}this.scheduleRefresh(file);}));
-  this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{this.thumbnails.invalidate(oldPath);await this.store.renamePath(oldPath,file.path);if([oldPath,file.path].some(path=>path===DATA_ROOT||path.startsWith(`${DATA_ROOT}/`))){this.reloadData=true;this.refreshSoon();}if(isImage(oldPath)||isImage(file.path)||file instanceof TFolder)await this.store.refreshCatalog();this.changed();})));
-  this.register(()=>{this.alive=false;this.question?.close();for(const timer of [this.refreshTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.thumbnails.dispose();this.overviewCache.dispose();this.sizes?.dispose();this.jobs?.dispose();this.listeners.clear();});
+  this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{this.explorations.follow(oldPath,file.path);this.leftOnes.follow(oldPath,file.path);this.thumbnails.invalidate(oldPath);await this.store.renamePath(oldPath,file.path);if([oldPath,file.path].some(path=>path===DATA_ROOT||path.startsWith(`${DATA_ROOT}/`))){this.reloadData=true;this.refreshSoon();}if(isImage(oldPath)||isImage(file.path)||file instanceof TFolder)await this.store.refreshCatalog();this.changed();})));
+  const asleep=new SleepingTabs(),look=()=>{for(const kept of asleep.closed(this.app.workspace.getLeavesOfType(VIEW_TYPE))){this.leftOnes.add(kept);this.tellLeft('The exploration in the tab you closed is not saved.','Go back to it',()=>this.goBack(kept));}};
+  this.registerEvent(this.app.workspace.on('layout-change',look));this.app.workspace.onLayoutReady(look);
+  // A start is the first moment to say that the last one ended in the middle of a write.
+  this.run(async()=>{await this.started;await this.offerCutNotes();});
+  this.register(()=>{this.alive=false;unsay();this.question?.close();for(const timer of [this.refreshTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.thumbnails.dispose();this.overviewCache.dispose();this.sizes?.dispose();this.jobs?.dispose();this.listeners.clear();});
  }
  onunload(){void this.store?.closeHistory().catch(error=>console.error('Image Graph save:',error));}
  private scheduleRefresh(file:TAbstractFile){
@@ -174,12 +195,12 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    await this.store.finishRenames();
    if(!files.length&&(when!=='reloaded'||before)){
     const renamed=await this.store.migrateCompanions();
-    if(renamed)new Notice(`Image Graph: ${renamed.toLocaleString()} companion note${renamed===1?'':'s'} renamed after ${renamed===1?'its image':'their images'}, under ${NOTES_ROOT}.`,8000);
+    if(renamed)say(`Image Graph: ${renamed.toLocaleString()} companion note${renamed===1?'':'s'} renamed after ${renamed===1?'its image':'their images'}, under ${NOTES_ROOT}.`,{ms:8000});
     await this.store.syncCompanionLinks();
    }
-  }catch(error){new Notice(`Image Graph: ${errorMessage(error)}`,8000);}
+  }catch(error){say(`Image Graph: ${errorMessage(error)}`,{ms:8000});}
   this.window.clearTimeout(this.tellTimer);
-  if(!files.length){this.damageNotice?.hide();if(this.toldDamage)new Notice('Every data file of the graph can be read again.',8000);this.toldDamage='';return;}
+  if(!files.length){if(this.damageText)unsay(this.damageText);if(this.toldDamage)say('Every data file of the graph can be read again.',{ms:8000});this.toldDamage='';return;}
   // A repair or a restore leaves less damage than before. Only damage not yet announced is news.
   const news=signature.split('|').filter(file=>!this.toldDamage.split('|').includes(file));
   if(!news.length)return;
@@ -190,16 +211,27 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  private tellDamage(){
   const {files,signature}=this.store.damageState();if(!files.length||!this.alive)return;
   this.toldDamage=signature;
-  const text=createFragment();
-  text.createDiv({text:files.length===1?`Image Graph: ${files[0]} cannot be read. Your pictures and notes are safe, and the rest of the graph is open.`:`Image Graph: ${files.length} data files cannot be read. Your pictures and notes are safe, and the rest of the graph is open.`});
-  const show=text.createEl('button',{cls:'image-graph-notice-button',text:'Show what is missing'});
-  this.damageNotice?.hide();this.damageNotice=new Notice(text,20000);
-  show.onclick=()=>this.showDamage();
+  unsay(this.damageText);
+  this.damageText=files.length===1?`Image Graph: ${files[0]} cannot be read. Your pictures and notes are safe, and the rest of the graph is open.`:`Image Graph: ${files.length} data files cannot be read. Your pictures and notes are safe, and the rest of the graph is open.`;
+  say(this.damageText,{ms:20000,stays:'damage',label:'Show what is missing',action:()=>this.showDamage()});
+ }
+ whenRead(){return this.started;}
+ /** The plugin that is being switched off keeps its tabs, so nothing was left. */
+ tellLeft(text:string,label:string,action:()=>unknown){if(this.alive)say(text,{label,action});}
+ async goBack(kept:Kept){(await this.openGraph()).goBack(kept);}
+ private async offerCutNotes(){
+  for(const note of await this.explorations.cutNotes())if(this.alive)say(`The note of “${baseName(note.path)}” may be cut short. A save ${describeWhen(note.at,Date.now())} did not end. The note has ${letters(note.has)} now, and ${letters(note.had)} before that save. If you changed the note yourself after it, leave it as it is.`,{ms:60000,stays:note.path,label:'Put the note back',action:async()=>say(await this.explorations.mend(note))});
+ }
+ /** The exploration in a block of a note. In its own note it is that saved exploration; anywhere else it is a copy with no name. */
+ private async openSaved(source:string,path:string){
+  const file=this.app.vault.getAbstractFileByPath(path),held=file instanceof TFile?findBlock(await this.app.vault.read(file)):null,view=await this.openGraph();
+  if(file instanceof TFile&&this.explorations.isNote(file)&&held&&held.source.trim()===source.trim())await view.openNote(path);
+  else await view.openBlock(source);
  }
  damagedFiles(){return this.store.damageState().files;}
  damageSignature(){return this.store.damageState().signature;}
  damageReport(){return this.store.damageReport();}
- showDamage(){this.damageNotice?.hide();new DamageModal(this.app,this).open();}
+ showDamage(){unsay(this.damageText);new DamageModal(this.app,this).open();}
  freshId(kind:'regions'|'edges'){return this.store.freshId(kind);}
  rereadData(){return this.readAgain('reloaded');}
  private async readAgain(when:'started'|'reloaded'){await this.store.flush();await this.store.load();this.sizes?.republish();await this.syncAnnotations();await this.reconcile(when);this.changed();}
@@ -218,9 +250,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    if(read.skipped.invalid)console.warn(`Image Graph: ${read.skipped.invalid} Image Annotation region${read.skipped.invalid===1?'':'s'} could not be read.`);
    this.regionNotes=read.notes;this.store.setForeignRegions(read.regions,read.sources);this.annotationWarning='';
    await this.store.syncAnnotationLinks(annotationLinks(read.regions,read.notes));
-  }catch(error){const message=errorMessage(error);if(message!==this.annotationWarning){this.annotationWarning=message;new Notice(`Image Graph: ${message}`,8000);}}
+  }catch(error){const message=errorMessage(error);if(message!==this.annotationWarning){this.annotationWarning=message;say(`Image Graph: ${message}`,{ms:8000});}}
  }
- private run(action:()=>Promise<unknown>){void action().catch(error=>new Notice(`Image Graph: ${errorMessage(error)}`,8000));}
+ private run(action:()=>Promise<unknown>){void action().catch(error=>say(`Image Graph: ${errorMessage(error)}`,{ms:8000}));}
  private changed(){if(this.alive){const images=this.getSnapshot().images;this.overviewCache?.sync(images);this.sizes?.sync(images);for(const listener of this.listeners)listener();}}
  getSnapshot(){return this.store.getSnapshot();}
  subscribe(callback:()=>void){this.listeners.add(callback);return()=>{this.listeners.delete(callback);};}
@@ -259,9 +291,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
     pressed=await this.store.press(direction,{id:step.id,agreed:true});
    }
   }finally{this.sizes?.republish();}// It reads the store again, and that forgets the widths.
-  if(!pressed){new Notice(`Nothing to ${direction}.`);return;}
+  if(!pressed){say(`Nothing to ${direction}.`);return;}
   const {step}=pressed;
-  new Notice(`${direction==='undo'?'Undid':'Redid'}: ${step.label} (${step.what})${step.when==='just now'?'':direction==='undo'?`, made ${step.when}`:`, undone ${step.when}`}.`);
+  say(`${direction==='undo'?'Undid':'Redid'}: ${step.label} (${step.what})${step.when==='just now'?'':direction==='undo'?`, made ${step.when}`:`, undone ${step.when}`}.`);
  }
  async saveRegion(region:RegionRecord){await this.store.upsertRegion(region);}
  async deleteRegion(id:string){await this.store.removeRegion(id);}
@@ -276,8 +308,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  annotationAvailable(){return annotationPlugin(this.app)!==null;}
  async openInAnnotation(regionId:string){const id=annotationId(regionId),plugin=annotationPlugin(this.app);if(!id)throw new Error('This region was drawn here, not in Image Annotation.');if(!plugin)throw new Error('Image Annotation is not loaded.');plugin.openRegion(id);}
  async annotateInAnnotation(imageId:string){const image=this.getSnapshot().images.find(i=>i.id===imageId),plugin=annotationPlugin(this.app);if(!image)throw new Error('The image is missing.');if(!plugin)throw new Error('Image Annotation is not loaded.');await plugin.openImage({value:image.path,label:image.path.split('/').pop()??image.path});}
- async exportCanvas(frame:ViewFrame){const file=await this.exporter.canvas(this.getSnapshot(),frame);new Notice(`Canvas saved: ${file.path}${this.exportGap()}`);return file;}
- async exportVisual(frame:ViewFrame,source?:HTMLCanvasElement){const file=await this.exporter.visual(this.getSnapshot(),frame,source);new Notice(`Visual snapshot saved: ${file.path}${this.exportGap()}`);return file;}
+ async exportCanvas(frame:ViewFrame){const file=await this.exporter.canvas(this.getSnapshot(),frame);say(`Canvas saved: ${file.path}${this.exportGap()}`);return file;}
+ async exportVisual(frame:ViewFrame,source?:HTMLCanvasElement){const file=await this.exporter.visual(this.getSnapshot(),frame,source);say(`Visual snapshot saved: ${file.path}${this.exportGap()}`);return file;}
  private exportGap(){const n=this.damagedFiles().length;return n?`. It leaves out what ${n===1?'a damaged data file holds':`${n} damaged data files hold`}.`:'';}
  /** Open the workspace and put one image in the middle of it. */
  /**
@@ -299,7 +331,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  showInExplorer(imageId:string):void{const image=this.getSnapshot().images.find(i=>i.id===imageId),file=image&&this.app.vault.getAbstractFileByPath(image.path);if(file instanceof TFile)mirrorInExplorer(this.app,file);}
  private async revealPath(path:string):Promise<void>{
   const view=await this.openGraph(),image=this.getSnapshot().images.find(i=>i.path===path);
-  if(!image){new Notice('That image is not in the graph yet. It is added when the catalog next refreshes.');return;}
+  if(!image){say('That image is not in the graph yet. It is added when the catalog next refreshes.');return;}
   view.reveal(image.id);
  }
  async openGraph():Promise<ImageGraphView>{
@@ -319,7 +351,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   for(const image of images)for(const side of [0,1]){const id=`demo-${image.id}-${side}`;if(regionIds.has(id))continue;await this.saveRegion({id,imageId:image.id,label:side?'Example detail B':'Example detail A',shape:{type:'rect',x:side?.56:.14,y:side?.52:.18,width:.28,height:.28},properties:{example:true}});}
   const links:Array<[number,number,string,EdgeRecord['direction']]>=[[0,1,'resembles','both'],[0,2,'shares palette','none'],[1,3,'echoes shape','forward'],[1,4,'contrasts with','none'],[2,5,'inspired by','reverse'],[3,6,'repeats motif','forward'],[4,7,'resembles','both'],[5,8,'echoes shape','none'],[3,4,'shares palette','none'],[6,9,'inspired by','forward'],[7,10,'contrasts with','none'],[8,11,'repeats motif','both']];
   for(const [index,[a,b,relation,direction]]of links.entries()){if(!images[a]||!images[b])continue;const id=`demo-edge-${images[a].id}-${images[b].id}`;if(edgeIds.has(id))continue;await this.saveEdge({id,source:{imageId:images[a].id,...(index%3?{regionId:`demo-${images[a].id}-1`}:{})},target:{imageId:images[b].id,regionId:`demo-${images[b].id}-0`},direction,properties:{relation,example:true,notes:'Illustrative connection for exploring the interface; not an inferred claim about the images.'}});}
-  await this.store.flush();new Notice('Example connections are ready. Their properties mark them as illustrative.');const view=await this.openGraph();view.exploreImage(images[0].id);
+  await this.store.flush();say('Example connections are ready. Their properties mark them as illustrative.');const view=await this.openGraph();view.exploreImage(images[0].id);
  }
  async extractRegion(id:string):Promise<void>{
   const snapshot=this.getSnapshot(),region=snapshot.regions.find(r=>r.id===id),image=region&&snapshot.images.find(i=>i.id===region.imageId);
@@ -351,7 +383,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   await this.store.flush();
   const view=await this.openGraph();
   view.revealExtracted(extracted.id,image.id);
-  new Notice(`Created ${path}`);
+  say(`Created ${path}`);
  }
 
  private async ensureExtractionEdge(extracted:ImageRecord,parent:ImageRecord,region:RegionRecord){

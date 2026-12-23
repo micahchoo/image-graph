@@ -28,6 +28,8 @@ Select a region and drag one of its grips to resize it, or type the fractions un
 
 `_Image Graph/Damaged/` contains copies of damaged data files. It appears only after a repair you asked for, and the plugin never reads it.
 
+`_Image Graph/Explorations/` contains the explorations you saved, one note each. See [Save an exploration](#save-an-exploration).
+
 `_Image Graph/Exports/` contains Canvas exports and rendered snapshots.
 These files do not feed changes back into the graph.
 
@@ -91,6 +93,70 @@ To see every connection with the same label, use the arrow beside **Explore**, o
 A relation has no starting image and no hop count.
 Choose a different relation from the list at the bottom of the workspace, or select **Vault** to leave.
 
+## Save an exploration
+
+Press `S` while you explore, or select **Save exploration** at the top left, and type a name.
+Press `S` again to save your changes. **Changes not saved** appears when the steps, the filter, the expanded neighbours or the pinned images are not as you saved them.
+A save also keeps the selection and the part that is in view. A change of only those two does not show the mark.
+
+Press `O`, or select **Saved** in the toolbar, to open one. Type a part of its name, or of the name of its first images.
+The commands **Open a saved exploration** and **Save this exploration** do the same.
+The menu beside **Save** has the other actions: save under another name, open the saved version again, copy a link, open the note, rename and remove. **Save under another name** takes your remarks in the block with it.
+
+### What it shows
+
+The note keeps your arrangement. It does not keep a copy of your images or connections.
+So an exploration always shows the graph as it is now:
+
+- The images that you had keep their places, also when you renamed or moved their files in Obsidian.
+- An image that is new there gets a free place. The graph says how many are new since you saved, and can select them.
+- The graph names the images that are not part of it now, and says how many connections and regions are new, changed or not there now.
+- An image that is not on screen keeps its place and its pin in the note, for when it comes back. Its file can be missing, its connections can be on another device still, or you chose fewer steps. A save says how many there are.
+- When the file of an image is not in the vault, the graph names it until your next save. If it does not come back, select **Forget what is not in the vault** in that message, or **Forget** in the menu, and save. The graph still draws it in red while it has a connection there.
+
+If none of the images it starts from is in the graph, it does not open, and the message names them. The note does not change.
+An exploration of a relation whose label you changed everywhere shows the connections it had when you saved it.
+An exploration shows 150 images at most, and says how many are left out. The images it starts from come first, then the ones that you pinned or that were on screen, then the nearest.
+
+### The note
+
+Each exploration is a note in `_Image Graph/Explorations`, and the name of the note is its name.
+Link to it with `[[Name]]`, or show its picture in another note with `![[Name]]`.
+You can write in the note, rename it, and move it to another folder. Keep the property `image_graph: exploration`, by which the plugin finds it there.
+The plugin writes the properties once, when it makes the note. After that, it changes only the `image-graph` block, and only when you save, put back an older version or repair a note that was cut short.
+The block has one fact on each line. You can edit it. Lines that start with `#` are yours and stay. A save moves them to the top of the block.
+
+A line that the plugin cannot use stays too, and the graph tells you how many there are. Examples are a line with a mistake, a second filter, and text after a value. The next save writes such a line as a remark that starts with `# not used:`, so it cannot have an effect later. Remove those words to use the line. A line with a setting of a later version stays as it is, at the end of the block.
+A note that stops in the middle opens as far as it goes, but nothing is written to it. Get an older version from your sync history or from File recovery, or save under another name.
+
+### Two devices
+
+Each exploration is its own file, so two devices can change two explorations at once.
+When the note has another version than the one that this tab opened or saved, **There is a different version** appears, and a save asks first. **Keep both** saves yours under a new name. **Replace the other version** writes over it, and **Put back** brings it back. If yet another version arrives before you answer, the graph asks again.
+
+### Put it back
+
+A save over an older version, a new name and a removal each have one way back: the button in the message, and **Put back** in the Actions menu.
+It is there until you do the next of these three, or until the plugin or Obsidian restarts. After that, use the trash and File recovery.
+If the note was changed since a save, it stays as it is, and the message says so. If another note has the old name now, a new name stays.
+When you put back an older version, your arrangement stays on screen. The next save then asks, because the note has another version than the one you saved.
+
+`Ctrl` or `⌘` with `Z` is for the graph only. It never changes a saved exploration.
+
+### When a save is cut off
+
+If Obsidian stops or the disk is full while a note is written, the note can end in the middle. Before each save over a note, this device keeps a copy of it until the save is done.
+The message then says when the save was, and how long the note is now and was before. **Put the note back** gives the text from before the save. If you made the note shorter yourself, do not select it.
+Until you put the note back or change it, a save to that note is refused. You can save under another name.
+The copy is for a note that nobody changed after the save. If you type in the note, or rename it while Obsidian is closed, the button does not come. Then use File recovery.
+When a new note cannot be finished, the message names the file. The plugin does not delete it.
+
+### Without a save
+
+An exploration without a name stays in its tab when you restart Obsidian or update the plugin.
+When you leave one, or a saved one with changes, **Go back** in the Actions menu opens it again. It also works after you close the tab or restart. When there are several, you choose from a list.
+This device keeps the last ten, outside the vault, so they do not sync.
+
 ## Show a graph inside a note
 
 Write a fenced block with the language `image-graph`:
@@ -109,7 +175,7 @@ Use `height: 240` to change the size of the block.
 You do not have to write the block yourself.
 Explore what you want to show, then select **Actions → Copy this view as a note block** and paste it, or **Actions → Add this view to a note…** and choose the note.
 
-The block is yours. The plugin reads it and never writes to it.
+The block is yours. The plugin reads it and never writes to it. The one exception is the block in the note of a saved exploration, which changes when you save that exploration.
 The picture is still: to move, zoom, or edit anything, open the workspace.
 
 ## Undo

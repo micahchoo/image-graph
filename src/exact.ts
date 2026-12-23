@@ -13,6 +13,11 @@ export async function readExact(app: App, file: TFile): Promise<{text: string; e
  const text = await app.vault.read(file);
  return {text, exact: !text.includes(REPLACED) || await isText(app, file)};
 }
+/** The text as it is written back: with its byte order mark, which Obsidian leaves out when it reads a note. */
+export async function readMarked(app: App, file: TFile): Promise<{text: string; exact: boolean}> {
+ const bytes = await app.vault.readBinary(file), decode = (fatal: boolean) => new TextDecoder('utf-8', {fatal, ignoreBOM: true}).decode(bytes);
+ try { return {text: decode(true), exact: true}; } catch { return {text: decode(false), exact: false}; }
+}
 export async function isText(app: App, file: TFile): Promise<boolean> {
  const bytes = await app.vault.readBinary(file);
  try { new TextDecoder('utf-8', {fatal: true}).decode(bytes); return true; } catch { return false; }
@@ -43,7 +48,7 @@ export function stamp(date: Date): string {
  const two = (value: number) => String(value).padStart(2, '0');
  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`;
 }
-function sameBytes(a: ArrayBuffer, b: ArrayBuffer): boolean {
+export function sameBytes(a: ArrayBuffer, b: ArrayBuffer): boolean {
  const left = new Uint8Array(a), right = new Uint8Array(b);
  return left.length === right.length && left.every((byte, at) => byte === right[at]);
 }

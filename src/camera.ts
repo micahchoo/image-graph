@@ -83,6 +83,11 @@ export function fitBox(box: Rect, viewport: {width: number; height: number}, opt
  };
 }
 
+/** The camera that shows what was in view before, whatever size the pane has now. In a pane of the same size it is the same camera. */
+export function cameraOver(view: Rect, viewport: {width: number; height: number}): Camera {
+ return fitBox(view, viewport, {padX: 0, padY: 0, maxScale: MAX_SCALE});
+}
+
 /**
  * The smallest box centred on `centre` that still holds `box`.
  *

@@ -6,7 +6,7 @@ detection are plain canvas work: no OpenSeadragon, no Annotorious.
 Shared types live in `src/types.ts`. Treat every signature below as a contract;
 changing one means changing its consumers in the same pass.
 
-Roles (src/types.ts) — GraphData, GraphEdits, ImageAssets, BackgroundJobs, VaultDoors, AnnotationBridge:
+Roles (src/types.ts) — GraphData, GraphEdits, GraphRepair, ImageAssets, BackgroundJobs, VaultDoors, AnnotationBridge:
 - GraphHost is their union, so the plugin implements one thing; a collaborator takes only the role it needs and is handed a stub in a test.
 - Split because a single 33-member interface had come to mirror the plugin's public surface rather than the workspace's need: imageUrl, resumeJobs and updateImage were on it although nothing across the seam called them.
 
@@ -26,10 +26,24 @@ Scene module src/scene.ts exports GraphScene, Hit, ROUTE_LIMIT and REACH:
 - Owns the routed polylines, because route() answers what a connection is drawn along and hit() must measure that same polyline. Keeping them apart is how a click came to select empty canvas beside a line and refuse the line itself.
 - view.ts holds one GraphScene and delegates; it keeps the camera, the drag, the drawing and the chrome.
 
-Shards module src/shards.ts exports ShardStore, shardIndex, shardPath, parseShardName, parseShard, validateRecord:
+Shards module src/shards.ts exports ShardStore, readShard, DamagedFile, DamagedFileError, shardIndex, shardPath, parseShardName, validateRecord:
 - The only place that knows the on-disk format. GraphStore above it deals in records and never in paths, JSON or versions.
 - A record's id decides its shard, so nothing renumbers anything. Writes go through vault.process, so two writes on one shard merge rather than one losing.
-- validateRecord is liberal on read and strict on write: one hand-edited field must not stop a whole shard loading.
+- validateRecord is liberal on read and strict on write: a hand-edited field must not cost the record.
+- readShard never throws. It returns the usable records, the unread ones with their raw value, and the problem. A write puts unread records back as they were; a file that is not a whole shard is closed and every write to it throws DamagedFileError.
+- A file seen in this session, or named by a waiting rename, that is absent is damage too (`gone`). A write to it is refused, because a new file with one record would make the others look deleted.
+- A text with U+FFFD is checked against its bytes (src/exact.ts), on read and inside each write. Bytes that are not UTF-8 close the file.
+- What sort() makes safe for the plugin it makes safe on a copy; `items` stays raw, and a write puts the raw value back.
+- check(kind, ids) asks the files before a change that touches several. repair() is the only write over damage: bytes copied, copy read back, then the file rewritten.
+
+Damage module src/damage.ts exports Damage, describeFile, lostConnections, readLink, linkKey:
+- Pure. One rule: a record that is absent because it could not be read is not a record that does not exist. A new write, removal or background pass in store.ts asks Damage first, through assertSavable or refuseWhileHidden.
+- main.ts#reconcile runs extraction backfill, note migration and link sync only when no file is damaged. On an app start it waits for onLayoutReady: before that Obsidian has listed no files.
+- No pass removes a note link because no record explains it. Only the connections a change removes (`gone` in syncLinksInternal) lose their links, and `dropLostLinks` after a repair the owner asked for.
+- A link in a note is compared by image id, direction and relation (readLink), because Obsidian can shorten or move its target.
+
+Renames module src/renames.ts exports PendingRenames:
+- Renames made while an image record could not be read, kept in the vault and applied to the record when its file is restored. An entry leaves only when its record was read from its file and saved. A list that cannot be read is never written over: a second file is used.
 
 Storage module src/store.ts exports GraphStore:
 - constructor(app: App, changed: () => void)

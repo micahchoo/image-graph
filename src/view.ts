@@ -1,7 +1,6 @@
 import {FuzzySuggestModal, ItemView, Menu, Modal, Notice, WorkspaceLeaf, setIcon} from 'obsidian';
 import type {App} from 'obsidian';
 import type {Camera, Direction, EdgeRecord, Endpoint, GraphHost, GraphSnapshot, ImageRecord, Point, Properties, Rect, RegionRecord, RegionShape, ViewFrame} from './types';
-import {newId} from './types';
 import {edgeEndpoints} from './edge-endpoints';
 import {parseRegionShape, regionHandles, resizeRegion, type HandleId} from './region-shape';
 import {relationNames} from './traversal';
@@ -82,6 +81,8 @@ export class ImageGraphView extends ItemView {
  private jobChip!:HTMLElement;
  private jobText!:HTMLElement;
  private jobStop!:HTMLButtonElement;
+ private damageChip!:HTMLButtonElement;
+ private renderedDamage=0;
  private announced='';
  private propertyBuilders:Array<{dispose():void}>=[];
  /** What is on screen, where it is, and what is under a point. Needs no DOM. */
@@ -229,6 +230,9 @@ export class ImageGraphView extends ItemView {
   this.depthSelect=this.explorationControls.createEl('select',{attr:{'aria-label':'Connection depth'}});for(const n of [1,2,3])this.depthSelect.createEl('option',{attr:{value:String(n)},text:`${n} hop${n===1?'':'s'}`});
   this.registerDomEvent(this.depthSelect,'change',()=>this.setDepth(Number(this.depthSelect.value)));
   this.relationSelect=this.explorationControls.createEl('select',{attr:{'aria-label':'Relation filter'}});this.registerDomEvent(this.relationSelect,'change',()=>this.setRelationFilter(this.relationSelect.value));
+  /* Not in the footer: a phone's own navigation bar covers that, and this must be reachable. */
+  this.damageChip=body.createEl('button',{cls:'image-graph-damage is-hidden'});
+  this.registerDomEvent(this.damageChip,'click',()=>this.host.showDamage());
   this.jobChip=footer.createDiv({cls:'image-graph-job is-hidden'});
   this.jobText=this.jobChip.createSpan();
   this.jobStop=this.jobChip.createEl('button',{text:'\u2715',attr:{'aria-label':'Stop background work'}});
@@ -346,6 +350,8 @@ export class ImageGraphView extends ItemView {
   const zoom=`${Math.round(this.camera.scale*100)}%`;
   if(zoom!==this.renderedZoom){this.renderedZoom=zoom;this.zoomLabel.setText(zoom);}
   this.syncJob();
+  const damaged=this.host.damagedFiles().length;
+  if(damaged!==this.renderedDamage){this.renderedDamage=damaged;this.damageChip.toggleClass('is-hidden',!damaged);this.damageChip.setText(`${damaged} damaged file${damaged===1?'':'s'}`);}
  }
  /** Background work gets a chip of its own rather than a number wedged into the status, and
   * the chip carries the only way to stop it. Both passes cache per item, so stopping loses
@@ -464,7 +470,7 @@ export class ImageGraphView extends ItemView {
    else if(this.mode==='polygon'&&drag.hit&&'endpoint'in drag.hit){const imageId=drag.hit.endpoint.imageId,r=this.positions.get(imageId)!;if(!this.draft)this.draft={kind:'polygon',imageId,points:[]};const polygon=this.polygon;if(polygon?.imageId===imageId){const p=this.world(event),point={x:clamp((p.x-r.x)/r.width,0,1),y:clamp((p.y-r.y)/r.height,0,1)},first=polygon.points[0],last=polygon.points.at(-1);if(first&&polygon.points.length>=3&&Math.hypot((point.x-first.x)*r.width,(point.y-first.y)*r.height)*this.camera.scale<10)this.finishPolygon();else if(!last||Math.hypot((point.x-last.x)*r.width,(point.y-last.y)*r.height)*this.camera.scale>3)polygon.points.push(point);this.setSelection(imageSelection([imageId]));}}
    else this.select(drag.hit,event.shiftKey);
   }else if(drag.kind==='image'&&drag.origins){const moved=this.scene.movedRecords(drag.origins.keys());this.renderer.invalidate();
-   if(!this.exploration&&moved.length)this.run(()=>this.host.updateImages(moved));}
+   if(!this.exploration&&moved.length)this.saveMoved(moved);}
   else if(drag.kind==='marquee'&&!this.inspector.hasClass('is-hidden'))this.renderInspector();
   else if(drag.kind==='handle'&&this.draft?.kind==='resize'){const resize=this.draft;this.draft=null;const region=this.scene.regions.get(resize.regionId);
    if(region&&JSON.stringify(region.shape)!==JSON.stringify(resize.shape))this.run(()=>this.host.saveRegion({...region,shape:resize.shape}));}
@@ -489,9 +495,9 @@ export class ImageGraphView extends ItemView {
   }
   return null;
  }
- private createRegion(imageId:string,shape:RegionShape){const region:RegionRecord={id:newId('region'),imageId,label:'Region',shape,properties:{}};this.mode='select';this.draft=null;this.run(async()=>{await this.host.saveRegion(region);this.select({endpoint:{imageId,regionId:region.id}});this.openInspector();});}
+ private createRegion(imageId:string,shape:RegionShape){const region:RegionRecord={id:this.host.freshId('regions'),imageId,label:'Region',shape,properties:{}};this.mode='select';this.draft=null;this.run(async()=>{await this.host.saveRegion(region);this.select({endpoint:{imageId,regionId:region.id}});this.openInspector();});}
  private finishPolygon(){const polygon=this.polygon;if(polygon&&polygon.points.length>=3){const points=polygon.points,area=Math.abs(points.reduce((sum,p,i)=>{const q=points[(i+1)%points.length];return sum+p.x*q.y-q.x*p.y;},0))/2;if(area<.00001){new Notice('Choose polygon corners that enclose an area.');return;}this.createRegion(polygon.imageId,{type:'polygon',points:[...points]});}else new Notice('Select at least three polygon points.');}
- private connect(endpoint:Endpoint){const source=this.pending;if(!source){this.draft={kind:'connect',source:endpoint};this.schedule();return;}if(source.imageId===endpoint.imageId&&source.regionId===endpoint.regionId){new Notice('Choose a different endpoint.');return;}const edge:EdgeRecord={id:newId('edge'),source,target:endpoint,direction:'none',properties:{relation:'related to'}};this.draft=null;this.mode='select';this.run(async()=>{await this.host.saveEdge(edge);this.select({edge});this.openInspector();});}
+ private connect(endpoint:Endpoint){const source=this.pending;if(!source){this.draft={kind:'connect',source:endpoint};this.schedule();return;}if(source.imageId===endpoint.imageId&&source.regionId===endpoint.regionId){new Notice('Choose a different endpoint.');return;}const edge:EdgeRecord={id:this.host.freshId('edges'),source,target:endpoint,direction:'none',properties:{relation:'related to'}};this.draft=null;this.mode='select';this.run(async()=>{await this.host.saveEdge(edge);this.select({edge});this.openInspector();});}
  private beginConnect(endpoint?:Endpoint){this.cancel();this.mode='connect';this.draft=endpoint?{kind:'connect',source:endpoint}:null;this.schedule();}
  private setMode(mode:Mode){this.cancel();this.mode=mode;this.canvas.focus();this.schedule();}
  private cancel(){this.clearLongPress();this.drag=null;this.draft=null;this.hover=null;this.hoverPoint=null;this.hoverRead=null;this.grip=null;this.mode='select';this.space=false;this.pointers.clear();this.pinch=null;this.schedule();}
@@ -563,9 +569,11 @@ export class ImageGraphView extends ItemView {
   if(!origins.length){this.camera=scrollBy(this.camera,dx,dy);this.schedule();return;}
   for(const id of origins){const r=this.positions.get(id);if(r&&!this.exploration?.isAnchor(id))this.scene.place(id,r.x+dx,r.y+dy,r);}
   this.scene.moved();this.renderer.invalidate();
-  if(!this.exploration){const moved=this.scene.movedRecords(origins);if(moved.length)this.run(()=>this.host.updateImages(moved));}
+  if(!this.exploration){const moved=this.scene.movedRecords(origins);if(moved.length)this.saveMoved(moved);}
   this.schedule();
  }
+ /** A move that is refused goes back where it was: the canvas must not show what was not saved. */
+ private saveMoved(moved:readonly ImageRecord[]){this.run(async()=>{try{await this.host.updateImages(moved);}catch(error){this.refresh();throw error;}});}
  private zoomPreset(to:'reset'|'all'|'selection'){
   if(to==='all')return this.fit();
   if(to==='selection'){const band=this.scene.bounds(this.selected);if(!band)return void new Notice('Select an image to zoom to it.');return this.fit(band);}
@@ -645,6 +653,7 @@ export class ImageGraphView extends ItemView {
    item('Draw polygon region','pen-tool',()=>this.setMode('polygon'));
    if(this.mode==='polygon'&&this.polygon)item('Finish polygon','check',()=>this.finishPolygon());
    section();
+   if(this.host.damagedFiles().length)item('Show damaged data files…','file-warning',()=>this.host.showDamage());
    item('Explore a relation…','compass',()=>this.exploreRelationPicker());
    if(!ex)item(this.selected.size?`Return ${this.selected.size===1?'this image':`these ${this.selected.size} images`} to the grid`:'Return every moved image to the grid','layout-grid',()=>this.returnToGrid(this.selected.size?[...this.selected]:undefined));
    const block=this.viewBlock(hit);

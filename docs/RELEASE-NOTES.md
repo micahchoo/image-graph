@@ -1,3 +1,21 @@
+# 0.4.0
+
+One damaged file no longer stops the graph. The rest opens, and the damaged file is named and never overwritten.
+
+- The graph opens when a data file is cut short, empty, or holds a record or a letter that cannot be read. Before, one such file of up to 192 stopped the plugin loading.
+- One bad record costs that record only. The other records in its file can still be changed, and the bad record stays in the file exactly as it was.
+- **Show damaged data files** names each damaged file, what is missing because of it, and what you can do. A red button in the graph and a message at the start open the same list. It also lists connections that your image notes still name and the graph cannot read.
+- Restore the file from your sync history or a backup, and the graph reads it again without a restart. If you rename an image before you restore the file, the image keeps its regions and connections. If the backup is older than a rename, the image note tells the graph which image it is.
+- A data file that disappears while the graph is open counts as missing, not as empty. A sync tool can delete a file before it restores it. The graph keeps showing what the file held, and saves nothing in its place.
+- Or continue without a backup, for one file or for all at once. The plugin saves an exact copy of each file in `_Image Graph/Damaged` and checks it, then keeps every record it can show.
+- If a file is damaged while the graph is open, the graph keeps showing its last good reading.
+- A change that belongs in a damaged file is refused before anything is written. So is a change that a missing record could make wrong, such as deleting a region that an unread connection may use. Undo waits until the file can be read.
+- An image that you move goes back to its place if the move cannot be saved.
+
+Also corrected: **Extract region** failed in Obsidian 1.16 with “Tainted canvases may not be exported”.
+
+When the graph opens, it adds missing connection links to image notes, and it no longer removes a link that it cannot explain. Such a link leaves a note only when you change that connection, or when you continue without a backup. Tested in a desktop vault and in phone emulation.
+
 # 0.3.0
 
 Works with Image Annotation 0.2, where a region is a note.

@@ -18,7 +18,10 @@ const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'b
  */
 export function nextCatalog(paths: readonly string[], existing: readonly ImageRecord[]): ImageRecord[] {
  const present = new Set(paths);
- const byPath = new Map(existing.map(image => [image.path, image]));
+ const byPath = new Map<string, ImageRecord>();
+ // Two records can name one picture, when an old data file comes back after the picture was
+ // saved again. The one with a note is the one its regions and connections were made on.
+ for (const image of existing) { const held = byPath.get(image.path); if (!held || image.metadataPath || !held.metadataPath) byPath.set(image.path, image); }
  const catalogued: ImageRecord[] = paths.map(path => {
   const prior = byPath.get(path);
   return prior ? {...prior, path, missing: false} : {id: stableId(path), path, x: 0, y: 0, ...gridSize(undefined)};

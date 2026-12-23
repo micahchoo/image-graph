@@ -26,6 +26,8 @@ To put it back, use **Actions → Return every moved image to the grid**, or sel
 Region coordinates are relative to the parent image.
 Select a region and drag one of its grips to resize it, or type the fractions under Region geometry.
 
+`_Image Graph/Damaged/` contains copies of damaged data files. It appears only after a repair you asked for, and the plugin never reads it.
+
 `_Image Graph/Exports/` contains Canvas exports and rendered snapshots.
 These files do not feed changes back into the graph.
 
@@ -160,11 +162,41 @@ Source file size, display size, and connection density affect performance.
 ## Recovery
 
 Missing images retain their saved records.
-A malformed data file produces an error instead of an empty replacement.
 
-1. Keep a backup before editing graph data outside Obsidian.
-2. If a data file is invalid, restore that file from a backup.
-3. Reload the plugin after the repair.
+A data file can be damaged by an interrupted write, a sync conflict, or an edit outside Obsidian.
+The graph opens without the part it cannot read, and never writes to a file that it cannot read in full.
+If only some records in a file are bad, the other records can still be changed and the bad ones stay in the file as they are.
+A red button in the graph shows how many files are damaged.
+Select it, or run **Show damaged data files**, to see each file and what is missing because of it.
+
+To lose nothing, restore the file:
+
+1. Find the file named in the list, for example `_Image Graph/Data/edges-05.json`, in your sync history or a backup.
+2. Put that version back in the same place. The graph reads it again by itself.
+3. If the list does not change, select **Check again**.
+
+If you have no good version, select **Continue without a backup…**.
+When several files are damaged, one button does this for all of them.
+The plugin saves an exact copy of each file in `_Image Graph/Damaged/` and checks the copy.
+Then it writes the file again with every record it can show.
+Connections that only your image notes still name are listed in a note in the same folder, so you can draw them again. Their links then leave the image notes.
+The list can be short: two connections with the same images, direction and relation are one line.
+
+A data file that disappears while the graph is open is in the list too.
+The graph keeps showing its records, because a sync tool can delete a file before it restores it.
+If you deleted the files because you want an empty graph, turn the plugin off and on again.
+
+While a file is damaged, some changes are refused, and the message names the file:
+
+- A change to a record that belongs in the damaged file.
+- The deletion of a region, if a connection that cannot be read may end at it.
+- The first change to an image, if the graph cannot tell whether the image already has a record.
+
+You can rename and move files. A rename waits in `_Image Graph/Data/renames-to-apply.json` and is applied when the file can be read.
+If you restore a backup that is older than a rename, the graph finds the image through its note.
+It cannot do this for an image that has no note, or when two notes have the same `image_graph_id`.
+
+Keep a backup before you edit graph data outside Obsidian.
 
 Simultaneous edits across devices need normal vault backup and synchronization practices.
 This version does not claim automatic conflict resolution for every sync conflict.

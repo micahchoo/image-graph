@@ -121,6 +121,7 @@ Edit or delete those regions in Image Annotation. The graph reads its index and 
 
 ## Storage and compatibility
 
+If a data file is damaged, the rest of the graph still opens. Run **Show damaged data files** to see what is missing and how to get it back.
 See [the storage guide](docs/guide.md) for file locations and recovery behavior.
 See [workflow recordings](docs/workflows/README.md) for each workflow as a separate clip with its written steps.
 See [development contracts](docs/DEVELOPMENT.md) to build from source, and [rendering performance](docs/PERFORMANCE.md) for measured frame costs.

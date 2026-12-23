@@ -1,6 +1,6 @@
 {
   "name": "image-graph",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Explore and connect images and their regions in your vault.",
   "license": "MIT",
@@ -20,7 +20,16 @@
     "eslint-plugin-obsidianmd": "^0.4.2",
     "obsidian": "^1.8.7",
     "typescript": "^5.7.0",
-    "vitest": "4.1.11",
-    "vite": "7.3.6"
+    "vitest": "4.1.12",
+    "vite": "7.3.8"
+  },
+  "overrides": {
+    "moment": "^2.31.0",
+    "eslint-plugin-n": {
+      "minimatch": "^11.0.22"
+    },
+    "eslint-plugin-json-schema-validator": {
+      "minimatch": "^11.0.22"
+    }
   }
 }

@@ -133,3 +133,21 @@
  .image-graph-toolbar button,.image-graph-zoom button{min-height:34px;padding:7px 10px}
  .image-graph-footer{flex-wrap:wrap}
 }
+
+/* Damaged data files ------------------------------------------------------- */
+.image-graph-body>.image-graph-damage{position:absolute;top:10px;left:10px;z-index:2;height:auto;padding:4px 9px;font-size:var(--font-ui-smaller);color:var(--text-error);background:var(--background-primary);border:1px solid var(--text-error);border-radius:var(--radius-m);box-shadow:none;cursor:pointer}
+.image-graph-body>.image-graph-damage:hover{background:var(--background-modifier-hover)}
+.image-graph-notice-button{margin-top:8px}
+.image-graph-damage-file{margin:0 0 12px;padding:10px 12px;border:1px solid var(--background-modifier-border);border-radius:var(--radius-m)}
+.image-graph-damage-path{font-weight:var(--font-semibold);overflow-wrap:anywhere}
+.image-graph-damage-all{margin:0 0 16px}
+.image-graph-damage-line{color:var(--text-muted);font-size:var(--font-ui-small)}
+.image-graph-damage-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.image-graph-damage-actions p{flex:1 1 100%;margin:0}
+.image-graph-damage-done{overflow-wrap:anywhere;padding:8px 12px;border-radius:var(--radius-m);background:var(--background-secondary)}
+.image-graph-damage-lost{margin:0 0 12px}
+.image-graph-damage-lost summary{cursor:pointer}
+.image-graph-damage-lost li{overflow-wrap:anywhere}
+@media(max-width:600px){
+ .image-graph-body>.image-graph-damage,.image-graph-damage-actions button{min-height:34px}
+}

@@ -2,7 +2,7 @@ import {describe, expect, it, vi} from 'vitest';
 
 vi.mock('obsidian', () => ({}));
 
-import {ShardStore, parseShard, parseShardName, shardIndex, shardPath, validateRecord} from '../src/shards';
+import {ShardStore, readShard, parseShardName, shardIndex, shardPath, validateRecord} from '../src/shards';
 import type {App} from 'obsidian';
 import type {EdgeRecord, ImageRecord} from '../src/types';
 
@@ -56,19 +56,42 @@ describe('reading a shard', () => {
  const good = JSON.stringify({version: 1, kind: 'images', records: [image('a')]});
 
  it('returns the records it holds', () => {
-  expect(parseShard(good, 'images', 0)).toEqual([image('a')]);
+  expect(readShard(good, 'images', 0).records).toEqual([image('a')]);
  });
 
- it('names the file when it cannot be read, so the owner can find it', () => {
-  expect(() => parseShard('{oh no', 'images', 3)).toThrow('_Image Graph/Data/images-03.json');
-  expect(() => parseShard('{oh no', 'images', 3)).toThrow('Corrupt');
+ it('says what is wrong with a file rather than throw', () => {
+  const problem = (text: string) => readShard(text, 'images', 0).problem;
+  expect(problem('{oh no')).toBe('format');
+  expect(problem('')).toBe('empty');
+  expect(problem('\0\0\0\0')).toBe('empty');
+  expect(problem(JSON.stringify({version: 2, kind: 'images', records: []}))).toBe('version');
+  expect(problem(JSON.stringify({version: 1, kind: 'edges', records: []}))).toBe('format');
+  expect(problem(JSON.stringify({version: 1, kind: 'images', records: {}}))).toBe('format');
+  expect(problem('null')).toBe('format');
  });
 
- it('refuses a file that is not this version, this kind, or a list of records', () => {
-  expect(() => parseShard(JSON.stringify({version: 2, kind: 'images', records: []}), 'images', 0)).toThrow('Invalid');
-  expect(() => parseShard(JSON.stringify({version: 1, kind: 'edges', records: []}), 'images', 0)).toThrow('Invalid');
-  expect(() => parseShard(JSON.stringify({version: 1, kind: 'images', records: {}}), 'images', 0)).toThrow('Invalid');
-  expect(() => parseShard('null', 'images', 0)).toThrow('Invalid');
+ it('costs one record when one record is bad, and keeps that record exactly', () => {
+  const bad = {id: 'b', path: 'b.png', x: 'left', note: 'mine'};
+  const reading = readShard(JSON.stringify({version: 1, kind: 'images', records: [image('a'), bad, image('c')]}), 'images', 0);
+  expect(reading.records.map(record => record.id)).toEqual(['a', 'c']);
+  expect(reading.unread).toEqual([{id: 'b', raw: bad}]);
+  expect(reading.problem).toBe('records');
+ });
+
+ it('reads the whole records before the place a file was cut', () => {
+  const ids = Array.from({length: 400}, (_, n) => `e-{"${n}`).filter(id => shardIndex(id) === 7).slice(0, 4);
+  const text = JSON.stringify({version: 1, kind: 'edges', records: ids.map(edge)}, null, 2);
+  const reading = readShard(text.slice(0, text.lastIndexOf('"direction"')), 'edges', 7);
+  expect(reading.problem).toBe('cut');
+  expect(reading.records.map(record => record.id)).toEqual(ids.slice(0, 3));
+  expect(reading.unread).toHaveLength(1);
+ });
+
+ it('reads properties that are not named values as none, and keeps what the file has', () => {
+  const read = (properties: unknown) => readShard(JSON.stringify({version: 1, kind: 'edges', records: [{...edge('e'), properties}]}), 'edges', 0);
+  expect(read(undefined).records[0]).toMatchObject({properties: {}});
+  expect(read('text').records[0]).toMatchObject({properties: {}});
+  expect(read('text').items[0]).toMatchObject({properties: 'text'});
  });
 });
 
@@ -117,7 +140,7 @@ describe('ShardStore', () => {
   await shards.write('images', [image('a')]);
   const path = shardPath('images', shardIndex('a'));
   await shards.write('images', [{...image('a'), x: 99}]);
-  const held = parseShard(vault.files.get(path)!.text, 'images', shardIndex('a'));
+  const held = readShard(vault.files.get(path)!.text, 'images', shardIndex('a')).records;
   expect(held).toHaveLength(1);
   expect(held[0]).toMatchObject({id: 'a', x: 99});
  });
@@ -149,7 +172,7 @@ describe('ShardStore', () => {
   expect(together).toHaveLength(2);
   await shards.write('images', together.map(image));
   await shards.remove('images', together[0]);
-  const held = parseShard(vault.files.get(shardPath('images', target))!.text, 'images', target);
+  const held = readShard(vault.files.get(shardPath('images', target))!.text, 'images', target).records;
   expect(held.map(record => record.id)).toEqual([together[1]]);
  });
 

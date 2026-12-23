@@ -11,6 +11,8 @@ export const THUMBNAILS_ROOT = `${PLUGIN_ROOT}/Thumbnails`;
 export const EXPORTS_ROOT = `${PLUGIN_ROOT}/Exports`;
 /** The record shards. A write here means the graph changed under us and must be reloaded. */
 export const DATA_ROOT = `${PLUGIN_ROOT}/Data`;
+/** Exact copies of damaged data files, made before a repair the owner asked for. Never read back. */
+export const DAMAGED_ROOT = `${PLUGIN_ROOT}/Damaged`;
 
 /**
  * Make sure a folder and its parents exist, whoever else is asking at the same moment.

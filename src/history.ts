@@ -24,6 +24,8 @@ export class History {
   this.past.push(step); this.future = [];
   while (this.past.length > this.limit) this.past.shift();
  }
+ /** The step a travel would take, without taking it: a travel that is refused must not lose its place. */
+ peek(direction: 'undo' | 'redo'): Step | null { return (direction === 'undo' ? this.past : this.future).at(-1) ?? null; }
  undo(): Step | null { const step = this.past.pop(); if (!step) return null; this.future.push(step); return step; }
  redo(): Step | null { const step = this.future.pop(); if (!step) return null; this.past.push(step); return step; }
  /** The records to write, in the order to write them, to travel one step. */

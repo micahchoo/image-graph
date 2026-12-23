@@ -1,5 +1,6 @@
 import type {TFile} from 'obsidian';
 import type {JobState} from './jobs';
+import type {DamageReport, RepairResult} from './damage';
 
 /** Everything a companion note's frontmatter can hold. `properties.ts` is the only parser. */
 export type PropertyValue = string | number | boolean | null | PropertyValue[] | {[key: string]: PropertyValue};
@@ -20,7 +21,7 @@ export interface GraphSnapshot {images:ImageRecord[];regions:RegionRecord[];edge
 export interface Camera {x:number;y:number;scale:number}
 export interface ViewFrame {imageIds:string[];edgeIds?:string[];positions:Record<string,Rect>;camera:Camera;width:number;height:number}
 /**
- * What the workspace may ask of the plugin, in six roles rather than one list of thirty-three.
+ * What the workspace may ask of the plugin, in seven roles rather than one list of thirty-three.
  *
  * `GraphHost` was a single interface that grew a member for every capability, and it had come
  * to mirror the plugin's public surface rather than the workspace's need: `imageUrl`,
@@ -43,6 +44,8 @@ export interface GraphData {
 export interface GraphEdits {
  updateImages(images:readonly ImageRecord[]):Promise<void>;
  unpinImages(ids?:readonly string[]):Promise<number>;
+ /** An id that can be saved: never one whose data file is damaged. */
+ freshId(kind:'regions'|'edges'):string;
  saveRegion(region:RegionRecord):Promise<void>;
  deleteRegion(id:string):Promise<void>;
  saveEdge(edge:EdgeRecord):Promise<void>;
@@ -65,6 +68,20 @@ export interface BackgroundJobs {
  subscribeJobs(callback:()=>void):()=>void;
  jobState():JobState|null;
  stopJobs():void;
+}
+
+/** Data files that could not be read, and the ways back from that. */
+export interface GraphRepair {
+ /** Paths, cheap enough to ask every frame. */
+ damagedFiles():readonly string[];
+ /** Changes when the damage does. */
+ damageSignature():string;
+ damageReport():Promise<DamageReport>;
+ /** Read every file again, for a restore the vault did not announce. */
+ rereadData():Promise<void>;
+ /** Write files again from what can be read, each after a verified copy of it. `list` names the connections that were lost. */
+ repairFiles(paths:readonly string[]):Promise<RepairResult&{list?:string}>;
+ showDamage():void;
 }
 
 /** Ways out of the canvas and into the vault. All of them open or create something, except
@@ -94,6 +111,6 @@ export interface AnnotationBridge {
  annotateInAnnotation(imageId:string):Promise<void>;
 }
 
-export interface GraphHost extends GraphData,GraphEdits,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge {}
+export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge {}
 
 export function newId(prefix:string):string{return `${prefix}-${crypto.randomUUID()}`;}

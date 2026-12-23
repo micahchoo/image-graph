@@ -1,3 +1,4 @@
+import {frontmatterOf} from './small-yaml';
 export type File = {path: string; extension: string; stat: object; text: string; bytes?: Uint8Array<ArrayBuffer>};
 /** A vault that keeps bytes as well as text, and refuses what Obsidian refuses. */
 export class Vault {
@@ -21,11 +22,6 @@ export class Vault {
  put(path: string, text = '') {const file: File = {path, extension: path.split('.').pop()!, stat: {}, text}; this.files.set(path, file); return file;}
  rename(from: string, to: string) {const file = this.files.get(from)!; this.files.delete(from); file.path = to; this.files.set(to, file);}
 }
-const frontmatter = (text: string): Record<string, unknown> => Object.fromEntries((text.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '').split('\n').filter(Boolean).map(line => {const at = line.indexOf(':'); return [line.slice(0, at), JSON.parse(line.slice(at + 1))];}));
-export const appOn = (vault: Vault) => ({vault, metadataCache: {getFileCache: (file: File) => ({frontmatter: frontmatter(file.text)})}, fileManager: {
+export const appOn = (vault: Vault) => ({vault, metadataCache: {getFileCache: (file: File) => ({frontmatter: frontmatterOf(file.text)})}, fileManager: {
  renameFile: async (file: File, to: string) => {vault.rename(file.path, to);},
- processFrontMatter: async (file: File, change: (value: Record<string, unknown>) => void) => {
-  const value = frontmatter(file.text); change(value); vault.writes.push(file.path);
-  file.text = `---\n${Object.entries(value).map(([key, item]) => `${key}: ${JSON.stringify(item)}`).join('\n')}\n---\n`;
- },
 }}) as never;

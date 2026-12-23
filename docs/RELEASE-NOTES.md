@@ -1,3 +1,17 @@
+# 0.6.1
+
+A repair. The plugin no longer rewrites the properties of your notes.
+
+- **What was wrong:** the plugin keeps a note for each connected image, and writes links to the connected images in its properties. When it did that, all properties of the note were written again. Comments in the properties were lost, and quotes and numbers could change their form. In a note with old or damaged text encoding, a letter could be lost for good. The values themselves stayed. This happened at a start since version 0.2.2, when links were missing, and since 0.1.0 when you changed a connection, a region or the properties, or renamed an image.
+- **Now** only the lines of the property that changes are written, and every other character stays. At a start, the plugin only adds links that are missing. When nothing is missing, it writes nothing.
+- A note that the plugin cannot read for certain is left as it is, and a message names it. The links to other images in that note can then be out of date.
+- **Properties** in the graph no longer deletes a value that it cannot show.
+- **Add this view to a note…** no longer removes empty lines at the end of the note.
+
+The plugin cannot bring back what earlier versions removed. Obsidian's **File recovery**, your sync history or a backup can have the older note.
+
+When you rename an image in Obsidian, Obsidian itself updates the link in the image's note, and then writes all properties of that note again. The plugin cannot prevent that.
+
 # 0.6.0
 
 Name an exploration, and open it again as you left it.

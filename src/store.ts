@@ -1,4 +1,3 @@
-import {parseYaml} from 'obsidian';
 import type {App, TFile} from 'obsidian';
 import type {EdgeRecord, GraphSnapshot, ImageRecord, Properties, RegionRecord} from './types';
 import {newId} from './types';
@@ -9,11 +8,14 @@ import {annotationId, isForeignRegion, type ImageSource} from './annotations';
 import {DAMAGED_ROOT, ensureFolder, isFile} from './folders';
 import {DamagedFileError, ShardStore, validateRecord, type DamagedFile, type Kind, type Stored} from './shards';
 import {Damage, describeFile, describeRenames, endsOf, linkKey, lostConnections, readLink, type DamageReport, type NoteLink, type RepairResult} from './damage';
-import {freePath, stamp} from './exact';
+import {freePath, stamp, REPLACED, readMarked} from './exact';
+import {editNote, readNote, type Edit} from './note-text';
 import {PendingRenames, renamed} from './renames';
 import {gridSize} from './layout';
 import {isCatalogImage, nextCatalog} from './catalog';
 import type {PixelSize} from './dimensions';
+
+class UnreadableNote extends Error {}
 
 export class GraphStore {
   private images = new Map<string, ImageRecord>();
@@ -387,10 +389,11 @@ export class GraphStore {
       const sourceMissing = !!source && ((!!source.originalUrl && current?.source_url === undefined) || (!!source.articlePath && current?.source_note === undefined));
       if (sameLinks(current?.[ANNOTATIONS_KEY], wanted) && !sourceMissing) continue;
       try {
-        await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
-          if (wanted.length) frontmatter[ANNOTATIONS_KEY] = wanted; else delete frontmatter[ANNOTATIONS_KEY];
-          if (source?.originalUrl && frontmatter.source_url === undefined) frontmatter.source_url = source.originalUrl;
-          if (source?.articlePath && frontmatter.source_note === undefined) frontmatter.source_note = `[[${source.articlePath.replace(/\.md$/, '')}]]`;
+        await this.reviseNote(file, image, front => {
+          const edits: Edit[] = sameLinks(front[ANNOTATIONS_KEY], wanted) ? [] : [{key: ANNOTATIONS_KEY, drop: item => typeof item === 'string' && !wanted.includes(item), add: wanted}];
+          if (source?.originalUrl && front.source_url === undefined) edits.push({key: 'source_url', value: source.originalUrl});
+          if (source?.articlePath && front.source_note === undefined) edits.push({key: 'source_note', value: `[[${source.articlePath.replace(/\.md$/, '')}]]`});
+          return edits;
         });
       } catch (error) { console.warn('Image Graph annotation links:', error); }
     }
@@ -476,11 +479,13 @@ export class GraphStore {
     await this.mutate(async () => {
       const image = this.images.get(imageId); if (!image) throw new Error(`Unknown image: ${imageId}`);
       const safe = parseProperties(properties, RESERVED_KEYS); await this.assertSavable({notes: [imageId]}); const file = await this.ensureCompanionInternal(imageId);
-      await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
-        const reserved: readonly string[] = RESERVED_KEYS;
-        for (const key of Object.keys(frontmatter)) if (!reserved.includes(key) && !(key in safe)) delete frontmatter[key];
-        Object.assign(frontmatter, safe, {image: `[[${image.path}]]`, image_graph_id: image.id});
-      });
+      const reserved: readonly string[] = RESERVED_KEYS;
+      // A value that the panel could not show is not one that the person took out.
+      const done = await this.reviseNote(file, image, front => [
+        ...Object.keys(front).filter(key => !reserved.includes(key) && !Object.hasOwn(safe, key) && Object.hasOwn(readable({[key]: front[key]}), key)).map(key => ({key, remove: true} as const)),
+        ...Object.entries(safe).map(([key, value]) => ({key, value})), ...this.namesOf(image, front)], true);
+      this.leftAlone.clear();
+      if (!done) throw new Error(`The note of “${baseName(image.path)}” cannot be read for certain, so nothing is written to it. Change the properties in the note itself.`);
       this.changed();
     });
   }
@@ -499,7 +504,7 @@ export class GraphStore {
       const updated = {...item.image, path: item.path, ...(item.metadataPath ? {metadataPath: item.metadataPath} : {})};
       if (!this.damage.file('images', updated.id)) await this.writeOne('images', updated);
       this.images.set(updated.id, updated);
-      if (updated.metadataPath) { const file = this.app.vault.getAbstractFileByPath(updated.metadataPath); if (file && isFile(file)) await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => { fm.image = `[[${updated.path}]]`; fm.image_graph_id = updated.id; }); }
+      if (updated.metadataPath) { const file = this.app.vault.getAbstractFileByPath(updated.metadataPath); if (file && isFile(file)) await this.reviseNote(file, updated, front => this.namesOf(updated, front)); }
     }
     if (!updates.length) return;
     this.snapshot = undefined;
@@ -560,10 +565,34 @@ export class GraphStore {
     }
     if (!file) { await this.ensureFolder(path.split('/').slice(0, -1).join('/')); file = await this.app.vault.create(path, `---\nimage: ${yamlScalar(`[[${image.path}]]`)}\nimage_graph_id: ${yamlScalar(image.id)}\n---\n`); }
     if (!isFile(file)) throw new Error(`Companion is not a file: ${path}`);
-    else await this.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => { frontmatter.image = `[[${image.path}]]`; frontmatter.image_graph_id = image.id; });
+    await this.reviseNote(file, image, front => this.namesOf(image, front));
     if (this.needsRecord(imageId)) { const updated = {...image, metadataPath: path}; await this.writeOne('images', updated); this.images.set(imageId, updated); this.snapshot = undefined; }
     return file;
   }
+  /** The name of its image, in a note that says it is this image's. A note without that is the person's own. */
+  private namesOf(image: ImageRecord, front: Record<string, unknown>): Edit[] { return front.image_graph_id === image.id ? [{key: 'image', value: `[[${image.path}]]`}] : []; }
+  /**
+   * The one way this plugin changes properties in a note that exists: only the lines of the named
+   * properties, and no write at all when they say it already. False for a note that cannot be decoded
+   * or parsed for certain. It is left as it is, and named once by `tellLeft`.
+   */
+  private async reviseNote(file: TFile, image: ImageRecord, change: (front: Record<string, unknown>) => readonly Edit[], loose = false): Promise<boolean> {
+    const next = (text: string): string | null => { const note = readNote(text); return note && editNote(text, change(note.front ?? {}), loose); };
+    const {text, exact} = await readMarked(this.app, file), first = next(text);
+    let done = first !== null && (exact || first === text);
+    if (done && first !== text) await this.app.vault.process(file, now => {
+      // Obsidian gives a replacement mark for a byte that is not text. It was not there a moment ago, so the file changed since.
+      const after = now !== text && now.includes(REPLACED) && !text.includes(REPLACED) ? null : next(now);
+      done = after !== null; return after ?? now;
+    });
+    if (!done) this.leftAlone.add(baseName(image.path));
+    return done;
+  }
+  /** Images whose notes could not be changed for certain, until they are named. */
+  private readonly leftAlone = new Set<string>();
+  /** Told with the images whose notes were left alone. */
+  onLeftAlone: (names: readonly string[]) => void = () => {};
+  private tellLeft(): void { if (!this.leftAlone.size) return; const names = [...this.leftAlone]; this.leftAlone.clear(); this.onLeftAlone(names); }
   /**
    * Write each named image's connections into its companion note as wikilinks to the notes at
    * the other ends, so Obsidian's graph view draws the connection. A note that is already
@@ -583,26 +612,26 @@ export class GraphStore {
     const byImage = this.edgesByImage(), imageOf = this.noteReader();
     for (const id of new Set(imageIds ?? byImage.keys())) {
       const image = this.images.get(id); if (!image) continue;
-      let links = companionLinks(id, byImage.get(id) ?? [], this.images);
-      const path = companionPath(image);
-      const file = this.app.vault.getAbstractFileByPath(path);
+      const links = companionLinks(id, byImage.get(id) ?? [], this.images), path = companionPath(image);
+      const file = this.app.vault.getAbstractFileByPath(path), there = file && isFile(file) ? file : null;
       // Nothing to say and nowhere said: an unconnected image does not earn a note.
-      if ((!links.length || mode !== 'change') && (!file || !isFile(file))) continue;
+      if ((!links.length || mode !== 'change') && !there) continue;
+      const keyOf = (link: unknown): unknown => { const read = typeof link === 'string' ? readLink(link, target => imageOf(target, path)) : undefined; return read ? linkKey(read) : link; };
+      const lacking = (current: unknown): string[] => { const held = new Set((Array.isArray(current) ? current : []).map(keyOf)); return links.filter(link => !held.has(keyOf(link))); };
       try {
         // On a load this asks about every connected image, so the text is read only when the cache disagrees.
-        if (mode === 'add' && file && isFile(file) && sameLinks(this.app.metadataCache.getFileCache(file)?.frontmatter?.[LINKS_KEY], links)) continue;
-        const current = file && isFile(file) ? (await this.readFrontmatter(file))?.[LINKS_KEY] : undefined;
-        if (Array.isArray(current) && mode !== 'exact') {
-          const keyOf = (link: string) => { const read = readLink(link, target => imageOf(target, path)); return read ? linkKey(read) : link; };
-          const settled = new Set([...companionLinks(id, gone, this.images), ...links].map(keyOf));
-          links = [...new Set([...current.filter((link): link is string => typeof link === 'string' && !settled.has(keyOf(link))), ...links])].sort();
+        if (mode === 'add' && there && !lacking(this.app.metadataCache.getFileCache(there)?.frontmatter?.[LINKS_KEY]).length) continue;
+        const settled = new Set([...companionLinks(id, gone, this.images), ...links].map(keyOf));
+        // A start only adds. A change takes out what it ended or says in other words now, and a repair what no record explains.
+        const edit = (current: unknown): Edit => mode === 'add' ? {key: LINKS_KEY, drop: () => false, add: lacking(current)}
+          : {key: LINKS_KEY, drop: item => typeof item === 'string' && !links.includes(item) && (mode === 'exact' || settled.has(keyOf(item))), add: links};
+        if (mode !== 'add') {
+          const current = there ? (await this.readFrontmatter(there))?.[LINKS_KEY] : undefined, held: unknown[] = Array.isArray(current) ? current : [], {drop} = edit(current) as {drop: (item: unknown) => boolean};
+          if (links.every(link => held.includes(link)) && !held.some(drop)) continue;
         }
-        if (file && isFile(file) && sameLinks(current, links)) continue;
-        const note = await this.ensureCompanionInternal(id);
-        await this.app.fileManager.processFrontMatter(note, (frontmatter: Record<string, unknown>) => {
-          if (links.length) frontmatter[LINKS_KEY] = links; else delete frontmatter[LINKS_KEY];
-        });
-      } catch (error) { console.warn('Image Graph connection links:', error); }
+        const note = mode === 'add' ? there! : await this.ensureCompanionInternal(id);
+        await this.reviseNote(note, image, front => front.image_graph_id === image.id ? [edit(front[LINKS_KEY])] : []);
+      } catch (error) { if (error instanceof UnreadableNote) this.leftAlone.add(baseName(image.path)); else console.warn('Image Graph connection links:', error); }
     }
   }
   private edgesByImage(): Map<string, EdgeRecord[]> {
@@ -614,11 +643,9 @@ export class GraphStore {
   }
   /** The one reader of a companion note's frontmatter. A note the owner edits may be CRLF. */
   private async readFrontmatter(file: TFile): Promise<Record<string, unknown> | undefined> {
-    const text = await this.app.vault.read(file), match = text.match(/^---\s*\r?\n([\s\S]*?)\r?\n---(?:\s*\r?\n|$)/);
-    if (!match) return undefined;
-    let value: unknown;
-    try { value = parseYaml(match[1]); } catch { throw new Error(`Invalid YAML in companion note: ${file.path}`); }
-    return isRecord(value) ? value : undefined;
+    const note = readNote((await readMarked(this.app, file)).text);
+    if (!note) throw new UnreadableNote(`The properties in the note ${file.path} cannot be read.`);
+    return note.front ?? undefined;
   }
   /**
    * The name a new note takes. Mirroring the image's folder makes a clash all but impossible;
@@ -693,7 +720,7 @@ export class GraphStore {
   private putMemory(kind: Kind, record: Stored): void { validateRecord(kind, record); this.map(kind).set(record.id, record); this.snapshot = undefined; }
   private async mutate<T>(fn: () => Promise<T>): Promise<T> { return this.enqueue(async () => {
     if (!this.loaded) throw new Error('GraphStore.load() must be awaited before mutation');
-    return fn();
+    try { return await fn(); } finally { this.tellLeft(); }
   }); }
 
   // ---- undo -------------------------------------------------------------------------------

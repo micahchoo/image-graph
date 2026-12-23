@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-vi.mock('obsidian', () => ({parseYaml: (text: string) => Object.fromEntries(text.split('\n').filter(Boolean).map(line => {const at = line.indexOf(':'); return [line.slice(0, at).trim(), JSON.parse(line.slice(at + 1))];}))}));
+vi.mock('obsidian', async () => import('./small-yaml'));
 import {GraphStore} from '../src/store';
 import {Damage, lostConnections, readLink} from '../src/damage';
 import {shardIndex, shardPath, type Kind} from '../src/shards';

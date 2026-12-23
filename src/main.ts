@@ -13,6 +13,7 @@ import {describeWhen, type Direction} from './history';
 import {renderEmbed, type EmbedHost} from './embed';
 import {EXTRACTED_ROOT, NOTES_ROOT, OLD_NOTES_ROOT, annotationLinks, baseName, regionNoteLink} from './links';
 import {say, unsay} from './say';
+import {readMarked} from './exact';
 import {DATA_ROOT, EXPORTS_ROOT, THUMBNAILS_ROOT, ensureFolder} from './folders';
 import {ANNOTATION_INDEX, annotationId, annotationPlugin, readAnnotationIndex} from './annotations';
 import {FuzzySuggestModal, type App} from 'obsidian';
@@ -30,7 +31,7 @@ class NotePicker extends FuzzySuggestModal<TFile>{
 }
 import {exploreSize} from './layout';
 import {mirrorInExplorer} from './explorer';
-import {ExplorationNotes} from './explorations';
+import {ExplorationNotes,listNames} from './explorations';
 import {findBlock} from './saved-exploration';
 import {LeftExplorations,SleepingTabs,type Kept} from './exploration-session';
 import {isCatalogImage, stableId} from './catalog';
@@ -59,6 +60,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  private jobListeners=new Set<()=>void>();
  private jobTimer:number|undefined;
  private alive=true;
+ /** Images whose notes were left alone, and named already. */
+ private readonly toldLeft=new Set<string>();
  private refreshTimer:number|undefined;
  /** When the oldest change waiting to be read was noticed. */
  private waitingSince:number|undefined;
@@ -86,6 +89,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  async onload(){
   this.window=this.app.workspace.containerEl.ownerDocument.defaultView??window;
   this.store=new GraphStore(this.app,()=>this.changed(),new DeviceShelf(this.app,this.window.indexedDB),message=>say(`Image Graph: ${message}`,{ms:12000}));
+  this.store.onLeftAlone=names=>{const news=names.filter(name=>!this.toldLeft.has(name));for(const name of news)this.toldLeft.add(name);
+   if(news.length&&this.alive)say(`Image Graph: ${news.length===1?'1 note was':`${news.length.toLocaleString()} notes were`} left as ${news.length===1?'it is':'they are'}, because ${news.length===1?'it':'they'} cannot be changed for certain: ${listNames(news)}. The links to other images in ${news.length===1?'it':'them'} can be out of date.`,{ms:15000});};
   this.exporter=new GraphExporter(this.app);
   // A note that is being written over, as it was. Not in the vault: a sync would carry it to a device where nothing is wrong.
   const guard=new DeviceList(this.app,'writing',this.window.indexedDB);this.explorations=new ExplorationNotes(this.app,guard,Date.now,()=>this.run(()=>this.offerCutNotes()));this.register(()=>guard.close());
@@ -324,7 +329,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    picker.open();
   });
   if(!file)return '';
-  await this.app.vault.process(file,current=>`${current.replace(/\s*$/,'')}\n\n${block}\n`);
+  // The person's text stays, to its last space. A byte that is not text would not survive a write.
+  if(!(await readMarked(this.app,file)).exact)throw new Error(`Some letters in “${file.basename}” cannot be read, so nothing was written to it. Copy the block instead.`);
+  await this.app.vault.process(file,current=>{const end=current.includes('\r\n')?'\r\n':'\n';return `${current}${!current.trim()||/\n\r?\n$/.test(current)?'':current.endsWith('\n')?end:end+end}${block.split('\n').join(end)}${end}`;});
   await this.app.workspace.getLeaf('tab').openFile(file);
   return file.path;
  }

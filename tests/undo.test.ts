@@ -1,5 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
-vi.mock('obsidian', () => ({parseYaml: (text: string) => Object.fromEntries(text.split('\n').filter(Boolean).map(line => {const at = line.indexOf(':'); return [line.slice(0, at).trim(), JSON.parse(line.slice(at + 1))];}))}));
+vi.mock('obsidian', async () => import('./small-yaml'));
 import {GraphStore} from '../src/store';
 import type {Shelf, ShelvedStep, Step} from '../src/history';
 import {shardIndex, shardPath, type Kind} from '../src/shards';
@@ -12,6 +12,7 @@ class Device implements Shelf {
  async read() {return [...this.rows.values()].map(row => ({...row}));}
  async add(step: Step) {if (!this.stopped) this.rows.set(step.id, {...step});}
  async mark({id, state, moved, when}: Step) {const row = this.rows.get(id); if (row && !this.stopped) this.rows.set(id, {...row, state, moved, when});}
+ async cut({id, text}: Step) {const row = this.rows.get(id); if (row) this.rows.set(id, {...row, text});}
  async drop(ids: readonly number[]) {if (!this.stopped) for (const id of ids) this.rows.delete(id);}
  close() {}
  /** A new app reads what the old one left. */

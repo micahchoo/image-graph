@@ -1,6 +1,7 @@
 import type {EdgeRecord, ImageRecord, PropertyValue, RegionRecord} from './types';
-import {isRecord} from './properties';
+import {canonical, isRecord} from './properties';
 import {validateRecord} from './shards';
+import type {Place as Lines} from './note-text';
 
 /** `notes` is one property in the note of one image. The value is in the note and nowhere else. */
 export type RecordKind = 'images' | 'regions' | 'edges' | 'notes';
@@ -9,7 +10,9 @@ export interface NoteProperty {id: string; key: string; value: PropertyValue;
  /** Where the note was. The image says where it is now. */
  path: string;
  /** The note had no properties before this one. */
- fresh?: true}
+ fresh?: true;
+ /** How the note said it. Steps of 0.7.0 do not have it. */
+ lines?: Lines}
 /** Image ids have no spaces. */
 export const noteId = (imageId: string, key: string): string => `${imageId} ${key}`;
 export const partsOfNoteId = (id: string): {imageId: string; key: string} => ({imageId: id.slice(0, id.indexOf(' ')), key: id.slice(id.indexOf(' ') + 1)});
@@ -59,8 +62,8 @@ export interface Shelf {
  close(): void;
 }
 
-/** As many steps as an editor needs, and no more text than a phone can spare. The newest step always stays. */
-export const LIMITS = {steps: 50, bytes: 8 * 1024 * 1024};
+/** Thirty images with three values each are ninety steps, all of them to be taken back. And no more text than a phone can spare. The newest step always stays. */
+export const LIMITS = {steps: 200, bytes: 8 * 1024 * 1024};
 /** A step older than this is asked about before it is undone. */
 export const RECENT_MS = 60 * 60 * 1000;
 const CANNOT_KEEP = 'This device cannot keep the undo history. You can still undo what you do now, until you close Obsidian.';
@@ -131,7 +134,7 @@ export class History {
  /** Keep a step before its records are written, so that a change cut short can be recognised. */
  async begin(label: string, entries: readonly Entry[]): Promise<Step> {
   await this.open();
-  const id = this.tick(), at = this.now(), step: Step = {id, label, at, state: 'writing', moved: id, when: at, text: JSON.stringify(entries)};
+  const id = this.tick(), at = this.now(), step: Step = {id, label, at, state: 'writing', moved: id, when: at, text: textOf(entries)};
   this.steps.push(step); this.here.add(id);
   // Not awaited here: it runs beside the save, and a step that never arrives costs only itself.
   this.keep(shelf => shelf.add(step));
@@ -140,14 +143,14 @@ export class History {
  /** A step that touches less than it was to: only what was done can be taken back. With nothing left there was no step. */
  cut(step: Step, entries: readonly Entry[]): void {
   if (!entries.length) { this.remove([step]); return; }
-  step.text = JSON.stringify(entries); this.keep(shelf => shelf.cut(step));
+  step.text = textOf(entries); this.keep(shelf => shelf.cut(step));
  }
  /** The records are written. A new change ends the redo branch, as in every editor. */
- async finish(step: Step, look: Look): Promise<void> {
+ finish(step: Step, look: Look): void {
   const redo = this.list('redo', look).filter(item => item !== step);
   this.agreed = undefined; this.told.clear();
   this.remove(redo); this.prune();
-  await this.pending;
+  // Not awaited: a slow disk would keep the next words of a person out of their note, and a note counts for more than its undo.
   step.state = 'done'; this.keep(shelf => shelf.mark(step));
  }
  mark(step: Step, state: StepState): void { step.state = state; step.moved = this.tick(); step.when = this.now(); this.here.add(step.id); this.keep(shelf => shelf.mark(step)); }
@@ -298,15 +301,21 @@ export function same(kind: RecordKind, known: Side | undefined, now: Side | unde
  const a = placeOf(known as Place), b = placeOf(now as Place);
  return !a.pinned && !b.pinned || a.pinned === b.pinned && a.x === b.x && a.y === b.y;
 }
-function canonical(value: unknown): string {
- return JSON.stringify(value, (_key, item: unknown) => isRecord(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
-}
 
+/**
+ * 0.7.0 undoes the notes of a step that had no value before, leaves the others, and then drops
+ * those from the step. So a step that changed a value has a kind that it does not know: it then
+ * refuses the step whole, and the step is here again after the next update.
+ */
+const CHANGED = 'property';
+const textOf = (entries: readonly Entry[]): string => JSON.stringify(entries.some(entry => entry.kind === 'notes' && entry.before) ? entries.map(entry => entry.kind === 'notes' ? {...entry, kind: CHANGED} : entry) : entries);
 /** What a step changed, or nothing when its text is not that. */
 export function entriesOf(step: Pick<Step, 'text'>): Entry[] | undefined {
  let value: unknown;
  try { value = JSON.parse(step.text); } catch { return undefined; }
- return Array.isArray(value) && value.length && value.every(isEntry) ? value : undefined;
+ if (!Array.isArray(value) || !value.length) return undefined;
+ const entries: unknown[] = value.map((entry: unknown) => isRecord(entry) && entry.kind === CHANGED ? {...entry, kind: 'notes'} : entry);
+ return entries.every(isEntry) ? entries : undefined;
 }
 function isEntry(value: unknown): value is Entry {
  if (!isRecord(value) || typeof value.id !== 'string' || !['images', 'regions', 'edges', 'notes'].includes(value.kind as string)) return false;

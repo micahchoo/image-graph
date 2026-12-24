@@ -53,6 +53,8 @@ History module src/history.ts exports History, Entry, Step, Shelf, and the pure 
 
 Undo shelf module src/undo-shelf.ts exports DeviceShelf:
 - One IndexedDB database per vault and device, named by Obsidian's vault id. Not the vault or data.json, which sync; not localStorage, which is written seconds late.
+- `History.finish` does not wait for the shelf, because a slow disk would keep the next value out of its note. On quit, main.ts waits for the notes and the shelf.
+- A step that changed a value of a note is stored with the kind `property`, which 0.7.0 does not know. So 0.7.0 refuses it whole and does not undo a part of it.
 - A database or a row that cannot be read is reported and left as it is. The history then goes on in memory.
 
 Renames module src/renames.ts exports PendingRenames:
@@ -133,6 +135,14 @@ Selection module src/selection.ts exports Selection and its transitions:
 - Selection = none | images | region | edge. A region carries its image; an edge carries none.
 - selectTarget/prune/keepImages/imageSelection/selectedImages are pure; the view holds one Selection and one cached image set.
 - Never add a second selection field. The two defects this replaced were both a disagreement between parallel fields.
+
+Describe modules:
+- src/describing.ts is pure. `planOf` turns the typed text and the images in hand into the changes of the notes. The sentence, the text on the images and the write come from that one plan.
+- src/describe-bar.ts keeps the property, the typed text, and the images it is about. A text that leaves the field without being written becomes a row of `Drafts`, which carries its own property and images. Never take them from the bar at a later moment. `staysWith` decides whether text stays in the field.
+- src/drafts.ts is the list of what is in no note yet. It belongs to the plugin, and each bar watches it. A row goes in before its write starts and leaves for the images whose notes have the value (`end`). The stored list is read before the first write to it, or that write would erase it. A row that goes by itself keeps its place for three seconds and while the pointer is in the list. After a load every row is `left`: nothing is written that a person did not see.
+- The end of a write moves nothing: a person can be typing on another image. Obsidian's cache is behind the disk after a write, so `written` answers until the cache says the same.
+- store.ts#changeProperty: each change names the value that the person saw (`before`), and the comparison is made inside `vault.process`. Never fill `before` from the note at the moment of the write.
+- src/note-property.ts and src/note-text.ts change lines and never write a note anew. A step of the history keeps the lines as they stood (`lines`), so that undo gives the same bytes. Steps of 0.7.0 have none and still work.
 
 Spatial module src/spatial.ts exports SpatialIndex(order, positions):
 - query(rect) and at(point) answer in paint order; the renderer, region drawing and endpointAt all read it.

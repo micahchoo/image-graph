@@ -116,7 +116,7 @@ export function fieldOffers(facts: Facts, question: Question): FieldOffer[] {
  return SCOPES.flatMap(scope => [...facts.tables[scope].columns.values()].map(column => ({field: column.field, name: nameOf(column), count: count[scope](column.filled)})))
   .sort((a, b) => SCOPES.indexOf(scopeOf(a.field)) - SCOPES.indexOf(scopeOf(b.field)) || Number(isProperty(b.field)) - Number(isProperty(a.field)) || (isProperty(a.field) ? 0 : ORDER.indexOf(a.name) - ORDER.indexOf(b.name)) || b.count - a.count || compare(a.name, b.name));
 }
-const compare = new Intl.Collator(undefined, {numeric: true}).compare;
+const collator = new Intl.Collator(undefined, {numeric: true}), compare = (a: string, b: string): number => collator.compare(a, b);
 /** The values of a field, the most useful first. `question` is without the clause that is being made. */
 export function valueOffers(facts: Facts, question: Question, field: string): ValueOffer[] {
  const table = facts.tables[scopeOf(field)], column = table.columns.get(field); if (!column) return [];

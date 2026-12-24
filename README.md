@@ -17,6 +17,7 @@ Explore your image vault, mark regions, and connect images with labeled relation
 - Explorations saved under a name, each as a note that you can link to.
 - Search by property, tag or relation, with the values that exist offered as you type.
 - One property for many images at once, with one undo.
+- Properties written on the images themselves, one image after another or many at once.
 - Editable Canvas exports and visual snapshots.
 - Explicit image extraction from a region, with source references.
 - Regions drawn with the Image Annotation plugin, shown in the graph and opened in that plugin.
@@ -52,6 +53,7 @@ Later sessions reuse these thumbnails from the vault.
 | Connect a selection | `C` |
 | Explore an image | `E` |
 | Find images | `F` |
+| Describe images | `D` |
 | Save an exploration | `S` |
 | Open a saved exploration | `O` |
 | Open properties | `I` |
@@ -84,6 +86,13 @@ Press `F` and type a word, such as a painter's name.
 Select what you mean from the list, for example “artist is Turner”, and add conditions, such as “before 1910”.
 The found images stay bright. Select them, explore them, save the question, or give all of them a property.
 The [guide](docs/guide.md#find-an-image) says how values are compared.
+
+## Describe images
+
+Press `D`, choose a property such as `artist`, and each image shows its value on itself.
+Type, and `Enter` writes the value and goes to the next image that has none.
+Select several images to write on all of them. The bar first says how many notes change, and which values go.
+The [guide](docs/guide.md#describe-images) has the details.
 
 ## Explore connections
 

@@ -31,6 +31,7 @@ class NotePicker extends FuzzySuggestModal<TFile>{
 }
 import {exploreSize} from './layout';
 import {mirrorInExplorer} from './explorer';
+import {Drafts} from './drafts';
 import {ExplorationNotes,listNames} from './explorations';
 import {FindIndex} from './find-index';
 import type {NoteFacts} from './facts';
@@ -39,7 +40,7 @@ import {LeftExplorations,SleepingTabs,type Kept} from './exploration-session';
 import {isCatalogImage, stableId} from './catalog';
 import {extractionPath, findExtractionPosition, regionCrop} from './extraction';
 import {detached} from './dom';
-import {type GraphHost, type ImageRecord, type RegionRecord, type EdgeRecord, type Properties, type PropertyValue, type ViewFrame} from './types';
+import {type GraphHost, type ImageRecord, type RegionRecord, type EdgeRecord, type NoteFront, type Properties, type PropertyChange, type PropertyValue, type ViewFrame} from './types';
 
 /** One answer to what is an image: the catalog's. A TIFF the catalog held was refused here until 2026-09-21. */
 const isImage=isCatalogImage;
@@ -58,13 +59,14 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  jobs!:Jobs;
  explorations!:ExplorationNotes;
  leftOnes!:LeftExplorations;
+ drafts!:Drafts;
  findIndex!:FindIndex;
  /** The newest one that was left. */
  get left():Kept|null{return this.leftOnes.list[0]??null;}
  private listeners=new Set<()=>void>();
  private jobListeners=new Set<()=>void>();
  private jobTimer:number|undefined;
- private alive=true;
+ private alive=true; private leaving=false;
  /** Images whose notes were left alone, and named already. */
  private readonly toldLeft=new Set<string>();
  private refreshTimer:number|undefined;
@@ -102,6 +104,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   const guard=new DeviceList(this.app,'writing',this.window.indexedDB);this.explorations=new ExplorationNotes(this.app,guard,Date.now,()=>this.run(()=>this.offerCutNotes()));this.register(()=>guard.close());
   // On this device and not in a file: it is where a person was, and a sync must not carry it to another desk.
   const left=new DeviceList(this.app,'left',this.window.indexedDB);this.leftOnes=new LeftExplorations(left);this.register(()=>left.close());
+  // On this device too: a text that is in no note has not been said to anyone yet. It is registered before the view, so it closes after the last bar.
+  this.drafts=new Drafts(new DeviceList(this.app,'describe',this.window.indexedDB),{now:()=>Date.now(),later:(work,ms)=>this.window.setTimeout(work,ms),cancel:timer=>this.window.clearTimeout(timer as number|undefined)});this.register(()=>this.drafts.close());
   this.findIndex=new FindIndex({getSnapshot:()=>this.getSnapshot(),note:image=>this.noteFacts(image),file:path=>{const file=this.app.vault.getAbstractFileByPath(path);return file instanceof TFile?file.stat:null;},
    // Obsidian has no public word for this. When it stops telling the number, the panel only says less.
    reading:()=>Number((this.app.metadataCache as {inProgressTaskCount?:unknown}).inProgressTaskCount)>0},
@@ -151,6 +155,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.addCommand({id:'explore-active-image',name:'Explore the active image',checkCallback:(checking)=>{const file=this.app.workspace.getActiveFile();if(!file||!isImage(file.path))return false;if(!checking)this.run(async()=>{const view=await this.openGraph();const image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.exploreImage(image.id);});return true;}});
   this.addCommand({id:'create-example-connections',name:'Create example connections between twelve images',callback:()=>this.run(()=>this.seedDemo())});
   this.addCommand({id:'find-image',name:'Find images by word, property, tag or relation',callback:()=>this.run(async()=>(await this.openGraph()).findImage())});
+  // What a person wrote is in its note before Obsidian goes, or at least on this device.
+  this.registerEvent(this.app.workspace.on('quit',tasks=>{this.leaving=true;/* A database that hangs must not hold Obsidian. */tasks.add(()=>Promise.race([this.drafts.flush(),new Promise<void>(done=>{this.window.setTimeout(done,3000);})]));tasks.add(()=>this.store.flush());}));
+  this.addCommand({id:'describe-images',name:'Write a property on the images',callback:()=>this.run(async()=>(await this.openGraph()).describe())});
   this.addCommand({id:'explore-relation',name:'Explore every connection of one relation',callback:()=>this.run(async()=>(await this.openGraph()).exploreRelationPicker())});
   this.addCommand({id:'open-exploration',name:'Open a saved exploration',callback:()=>this.run(async()=>(await this.openGraph()).pickExploration())});
   this.addCommand({id:'save-exploration',name:'Save this exploration',checkCallback:(checking)=>{const view=this.app.workspace.getActiveViewOfType(ImageGraphView);if(!view?.exploring)return false;if(!checking)view.saveExploration();return true;}});
@@ -180,9 +187,11 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   const asleep=new SleepingTabs(),look=()=>{for(const kept of asleep.closed(this.app.workspace.getLeavesOfType(VIEW_TYPE))){this.leftOnes.add(kept);this.tellLeft('The exploration in the tab you closed is not saved.','Go back to it',()=>this.goBack(kept));}};
   this.registerEvent(this.app.workspace.on('layout-change',look));this.app.workspace.onLayoutReady(look);
   // A start is the first moment to say that the last one ended in the middle of a write.
-  this.run(async()=>{await this.started;await this.offerCutNotes();});
+  this.run(async()=>{await this.started;await this.offerCutNotes();await this.drafts.flush();if(this.alive&&this.drafts.count&&!this.drafts.watched)this.tellDrafts();});
   this.register(()=>{this.alive=false;unsay();this.question?.close();for(const timer of [this.refreshTimer,this.notesTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.stopCaches();this.listeners.clear();});
  }
+ /** The words themselves stay in the list, so a message that goes away takes nothing with it. */
+ tellDrafts():void{const n=this.drafts.count;if(n&&this.alive)say(`${n===1?'1 text is':`${n.toLocaleString()} texts are`} not written yet. ${this.drafts.trouble?`This device cannot keep ${n===1?'it':'them'} now: open Describe before you close Obsidian.`:`Describe keeps ${n===1?'it':'them'} on this device, under “Not written yet”.`}`,{stays:'draft',ms:15000,label:'Show',action:async()=>(await this.openGraph()).describe()});}
  private stopCaches(){this.thumbnails.dispose();this.overviewCache.dispose();this.sizes?.dispose();this.jobs?.dispose();}
  onunload(){this.alive=false;void this.store?.closeHistory().catch(error=>console.error('Image Graph save:',error));}
  private scheduleRefresh(file:TAbstractFile){
@@ -292,6 +301,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  }
  planProperty(ids:Iterable<string>,key:string){return this.store.planProperty(ids,key);}
  addProperty(ids:readonly string[],key:string,value:PropertyValue,progress?:(done:number,total:number)=>void,stop:()=>boolean=()=>false){return this.store.addProperty(ids,key,value,progress,()=>!this.alive||stop());}
+ noteFront(id:string):NoteFront{return this.store.noteFront(id);}
+ /** What a person wrote on one image is finished also when the plugin is switched off at that moment. */
+ changeProperty(label:string,changes:readonly PropertyChange[],progress?:(done:number,total:number)=>void,stop:()=>boolean=()=>false){return this.store.changeProperty(label,changes,progress,()=>changes.length>1&&(!this.alive||this.leaving)||stop());}
  subscribe(callback:()=>void){this.listeners.add(callback);return()=>{this.listeners.delete(callback);};}
  subscribeJobs(callback:()=>void){this.jobListeners.add(callback);return()=>{this.jobListeners.delete(callback);};}
  private notifyJobs(){if(this.jobTimer!==undefined||!this.alive)return;this.jobTimer=this.window.setTimeout(()=>{this.jobTimer=undefined;if(this.alive)for(const listener of this.jobListeners)listener();},120);}

@@ -119,7 +119,7 @@ const STEP = 64;
  * look at them. What is on their regions and connections still counts for the other end.
  */
 export function* readFacts(source: FactSource): Generator<void, Facts> {
- const snapshot = source.getSnapshot(), compare = new Intl.Collator().compare;
+ const snapshot = source.getSnapshot(), collator = new Intl.Collator(), compare = (a: string, b: string): number => collator.compare(a, b);
  const images = snapshot.images.filter(image => !image.missing).sort((a, b) => compare(a.path, b.path));
  yield;
  const at = new Map(images.map((image, n) => [image.id, n]));

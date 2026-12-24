@@ -12,6 +12,7 @@ import {type GraphScene} from './scene';
 import {ROUTE_LIMIT} from './routing';
 import {detailSize} from './thumbnails';
 import {detached} from './dom';
+import type {Plate} from './describe-bar';
 
 /** What the pointer and the tools are doing this frame. Everything else comes from the scene. */
 export interface FrameState {
@@ -29,6 +30,8 @@ export interface FrameState {
  zooming: boolean;
  /** The answer to a question, or null when none is asked. The other images step back. */
  found: ReadonlySet<string> | null;
+ /** What an image says for the property that is being written, or null while none is. */
+ plate: ((id: string) => Plate | null) | null;
  /** Connections on the traced path, drawn emphasised. */
  highlight: ReadonlySet<string>;
 }
@@ -164,6 +167,11 @@ export class CanvasRenderer {
    if (r.width * s > 60) this.caption(ctx, scene, state, id, r, captionBoxes);
   }
 
+  if (state.plate && !layer) for (const id of shown) {
+   const r = positions.get(id), plate = r && r.width * s > 44 ? state.plate(id) : null;
+   if (r && plate) this.plate(ctx, state, r, plate);
+  }
+
   if (many) {
    const band = scene.bounds(scene.selectedImages);
    if (band) { ctx.save(); ctx.setLineDash([7 / s, 5 / s]); ring({x: band.x - 6 / s, y: band.y - 6 / s, width: band.width + 12 / s, height: band.height + 12 / s}, palette.picked, 1); ctx.restore(); }
@@ -232,6 +240,23 @@ export class CanvasRenderer {
    ctx.fillStyle = palette.accent; ctx.fillRect(at.x, at.y, at.width, at.height);
    ctx.fillStyle = palette.bg; ctx.fillText(badge, at.x + 6 / s, at.y + 14 / s);
   }
+ }
+
+ /** The value of the property, on the image itself. While a person types, the value that goes stands above the new one with a line through it. */
+ private plate(ctx: CanvasRenderingContext2D, state: FrameState, r: Rect, {text, tone, was}: Plate): void {
+  const s = state.camera.scale, {palette} = state, pad = 6 / s, line = 19 / s, width = r.width - pad * 2, lines = was === undefined ? 1 : 2, height = lines * line + 6 / s, y = r.y + r.height - height;
+  ctx.save(); ctx.beginPath(); ctx.rect(r.x, r.y, r.width, r.height); ctx.clip();
+  const measure = (value: string) => ctx.measureText(value).width, faint = tone === 'bare' || tone === 'unread' || tone === 'cannot';
+  ctx.globalAlpha = faint && was === undefined ? .78 : .94; ctx.fillStyle = palette.bg; ctx.fillRect(r.x, y, r.width, height);
+  if (tone === 'new') { ctx.globalAlpha = 1; ctx.fillStyle = palette.picked; ctx.fillRect(r.x, y, r.width, 2 / s); }
+  ctx.fillStyle = palette.fg;
+  if (was !== undefined) {
+   ctx.font = `${12 / s}px ${palette.font}`; ctx.globalAlpha = .8; const old = shortenLabel(was, width, measure), at = y + 15 / s;
+   ctx.fillText(old, r.x + pad, at); ctx.fillRect(r.x + pad, at - 4 / s, measure(old), 1 / s);
+  }
+  ctx.font = `${faint ? 'italic ' : tone === 'new' ? 'bold ' : ''}${13 / s}px ${palette.font}`; ctx.globalAlpha = faint ? .8 : 1;
+  ctx.fillText(shortenLabel(text, width, measure), r.x + pad, y + (lines - 1) * line + 17 / s);
+  ctx.restore();
  }
 
  private regions(ctx: CanvasRenderingContext2D, scene: GraphScene, state: FrameState, shown: readonly string[], active: ReadonlySet<string>): void {

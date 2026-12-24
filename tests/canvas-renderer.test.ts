@@ -33,7 +33,7 @@ const build = (snapshot: Partial<GraphSnapshot>, over: Partial<FrameState> = {})
  const state: FrameState = {
   camera: {x: 0, y: 0, scale: 1}, width: 800, height: 600, ratio: 1,
   palette: PALETTE, mode: 'select', hovered: null, hoveredEdge: null,
-  dragKind: null, marquee: null, draft: null, zooming: false, highlight: new Set(), found: null,
+  dragKind: null, marquee: null, draft: null, zooming: false, highlight: new Set(), found: null, plate: null,
   ...over,
  };
  const recorded = recordingContext();
@@ -73,7 +73,7 @@ describe('what is selected and hovered', () => {
   again.renderer.paint(recorded.ctx, again.scene, {
    camera: {x: 0, y: 0, scale: 1}, width: 800, height: 600, ratio: 1, palette: PALETTE,
    mode: 'select', hovered: null, hoveredEdge: null, dragKind: null, marquee: null,
-   draft: null, zooming: false, highlight: new Set(), found: null,
+   draft: null, zooming: false, highlight: new Set(), found: null, plate: null,
   });
   expect(recorded.calls).toContain('strokeStyle="#picked"');
  });

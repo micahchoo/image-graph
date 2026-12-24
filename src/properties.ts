@@ -30,6 +30,10 @@ export class PropertyError extends Error {
  */
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
  !!value && typeof value === 'object' && !Array.isArray(value);
+/** The same text for the same value, whatever the order of its fields. */
+export function canonical(value: unknown): string {
+ return JSON.stringify(value, (_key, item: unknown) => isRecord(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item);
+}
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
  isRecord(value) && Object.getPrototypeOf(value) === Object.prototype;
 

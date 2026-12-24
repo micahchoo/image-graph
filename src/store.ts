@@ -1,5 +1,5 @@
 import type {App, TFile} from 'obsidian';
-import type {EdgeRecord, GraphSnapshot, ImageRecord, Properties, PropertyAdded, PropertyPlan, PropertyValue, RegionRecord} from './types';
+import type {EdgeRecord, GraphSnapshot, ImageRecord, NoteFront, Properties, PropertyAdded, PropertyChange, PropertyChanged, PropertyPlan, PropertyValue, RegionRecord} from './types';
 import {newId} from './types';
 import {ANNOTATIONS_KEY, LINKS_KEY, RESERVED_KEYS, checkNewKey, isRecord, parseProperties, parsePropertyValue, relationOf} from './properties';
 import {NOTES_ROOT, OLD_NOTES_ROOT, PLUGIN_ROOT, baseName, companionCandidates, companionStem, companionLinks, companionPath, sameLinks} from './links';
@@ -9,8 +9,8 @@ import {DAMAGED_ROOT, ensureFolder, isFile} from './folders';
 import {DamagedFileError, ShardStore, validateRecord, type DamagedFile, type Kind, type Stored} from './shards';
 import {Damage, describeFile, describeRenames, endsOf, linkKey, lostConnections, readLink, type DamageReport, type NoteLink, type RepairResult} from './damage';
 import {freePath, readMarked, stamp, REPLACED} from './exact';
-import {nameIn, withProperty, withoutProperty} from './note-property';
-import {editNote, readNote, type Edit} from './note-text';
+import {nameIn, turned, turnedAs, withProperty} from './note-property';
+import {editNote, placeOf, readNote, type Edit} from './note-text';
 import {PendingRenames, renamed} from './renames';
 import {gridSize} from './layout';
 import {isCatalogImage, nextCatalog} from './catalog';
@@ -524,6 +524,10 @@ export class GraphStore {
     if (!this.isNoteOf(image, cache.frontmatter)) return {state: 'none'};
     return {state: 'read', front: cache.frontmatter ?? {}, file};
   }
+  noteFront(imageId: string): NoteFront {
+    const image = this.images.get(imageId); if (!image || image.missing) return {state: 'lost'};
+    const note = this.noteOf(image); return note.state === 'read' ? {state: 'read', front: note.front} : {state: note.state};
+  }
   private isNoteOf(image: ImageRecord, front: Record<string, unknown> | undefined): boolean { return !!image.metadataPath || front?.image_graph_id === image.id; }
   /**
    * Add one property to the notes of these images, as one step. Every note is read again first and
@@ -531,51 +535,68 @@ export class GraphStore {
    * without a note get one; it is made with the property in it, and an undo leaves the note. `stop`
    * is asked before each note. However it ends, the step is what was done and nothing else.
    */
-  async addProperty(imageIds: readonly string[], key: string, value: PropertyValue, progress: (done: number, total: number) => void = () => {}, stop: () => boolean = () => false): Promise<PropertyAdded> { return this.mutate(async () => {
+  async addProperty(imageIds: readonly string[], key: string, value: PropertyValue, progress?: (done: number, total: number) => void, stop?: () => boolean): Promise<PropertyAdded> {
     checkNewKey(key); parsePropertyValue(value);
-    const ids = [...new Set(imageIds)].filter(id => this.images.has(id)), bare = ids.filter(id => !this.images.get(id)!.metadataPath);
+    const {done, moved, cannot, stopped} = await this.changeProperty(`add the property “${key}”`, imageIds.map(id => ({id, key, after: value})), progress, stop);
+    return {added: done.length, had: moved.length, cannot: cannot.map(id => this.imageName(id)), ...(stopped === undefined ? {} : {stopped})};
+  }
+  /**
+   * Change one property in the notes of these images, as one step. Each change names the value that
+   * the person saw. Every note is read again first and once more inside its write, and one that says
+   * something else by then is left as it is. Images without a note get one; it is made with the
+   * property in it, and an undo leaves the note. `stop` is asked before each note. However it ends,
+   * the step is what was done and nothing else.
+   */
+  async changeProperty(label: string, changes: readonly PropertyChange[], progress: (done: number, total: number) => void = () => {}, stop: () => boolean = () => false): Promise<PropertyChanged> { return this.mutate(async () => {
+    for (const {key, after} of changes) { checkNewKey(key); if (after !== undefined) parsePropertyValue(after); }
+    const wishes = [...new Map(changes.map(change => [change.id, change])).values()].filter(({id}) => this.images.has(id)), bare = wishes.filter(({id, after}) => after !== undefined && !this.images.get(id)!.metadataPath).map(({id}) => id);
     if (bare.length) await this.assertSavable({notes: bare});
-    const result: PropertyAdded = {added: 0, had: 0, cannot: []}, taken = new Set<string>(), jobs: Array<{image: ImageRecord; path: string; file?: TFile}> = [], entries: Entry[] = [];
-    for (const [n, id] of ids.entries()) {
-      if (stop()) { result.stopped = jobs.length + ids.length - n; return result; }
+    const result: PropertyChanged = {done: [], moved: [], cannot: []}, taken = new Set<string>(), jobs: Array<{image: ImageRecord; path: string; wish: PropertyChange; file?: TFile; full?: boolean}> = [], entries: Entry[] = [];
+    for (const [n, wish] of wishes.entries()) {
+      const {id, after} = wish;
+      if (stop()) { result.stopped = jobs.length + wishes.length - n; return result; }
       // A note under the name it would get, which cannot be read, can be its own.
       const image = this.images.get(id)!, path = image.metadataPath ?? await this.freeCompanionPath(image, taken).catch(() => null), file = path === null ? null : this.app.vault.getAbstractFileByPath(path);
-      if (path === null || (file ? !isFile(file) : image.metadataPath)) { result.cannot.push(baseName(image.path)); continue; }
-      let fresh = false;
+      if (path === null || (file ? !isFile(file) : image.metadataPath)) { result.cannot.push(id); continue; }
+      let before: NoteProperty | undefined, then: string | null = null, fresh = false, full = false; const at = noteId(id, wish.key);
       if (file && isFile(file)) {
         const read = await this.readNow(file), text = read?.text ?? '', note = read?.exact ? readNote(text) : null;
-        if (note?.front && nameIn(note.front, key) !== undefined) { result.had++; continue; }
-        if (!note || withProperty(text, key, value) === null) { result.cannot.push(baseName(image.path)); continue; }
-        fresh = !note.front;
-      }
-      taken.add(path); jobs.push({image, path, ...(file && isFile(file) ? {file} : {})});
-      const at = noteId(id, key); entries.push({kind: 'notes', id: at, after: {id: at, key, value, path, ...(fresh ? {fresh: true} : {})}});
+        if (!note) { result.cannot.push(id); continue; }
+        const turn = turnedAs(text, wish);
+        if (turn === 'moved') { result.moved.push(id); continue; }
+        if (turn === null) { result.cannot.push(id); continue; }
+        full = text !== ''; fresh = !note.front; then = turn.text; before = this.sideAt(text, at, wish.key, path);
+      } else if (wish.before !== undefined || after === undefined) { result.moved.push(id); continue; }
+      taken.add(path); jobs.push({image, path, wish, ...(file && isFile(file) ? {file, full} : {})});
+      const now = after === undefined ? undefined : (then === null ? undefined : this.sideAt(then, at, wish.key, path)) ?? {id: at, key: wish.key, value: after, path};
+      entries.push({kind: 'notes', id: at, ...(before ? {before} : {}), ...(now ? {after: {...now, ...(fresh ? {fresh: true} : {})}} : {})});
     }
     if (!jobs.length) return result;
     const made: ImageRecord[] = [], kept: Entry[] = []; let failed = '', at = 0;
-    await this.record(`add the property “${key}”`, entries, async () => {
+    await this.record(label, entries, async () => {
       try {
-        for (const [n, {image, path, file}] of jobs.entries()) {
+        for (const [n, {image, path, wish, file}] of jobs.entries()) {
           at = n;
           if (stop()) { result.stopped = jobs.length - n; break; }
           if (file) {
-            let done = false, own = false;
-            try { await this.app.vault.process(file, text => { const next = withProperty(text, key, value), front = readNote(text)?.front; done = next !== null; own = !!front && nameIn(front, key) !== undefined; return next ?? text; }); }
-            catch (error) { if (await this.readNow(file)) throw error; result.cannot.push(baseName(image.path)); continue; }
-            if (!done) { if (own) result.had++; else result.cannot.push(baseName(image.path)); continue; }
-            result.added++;
+            let turn: ReturnType<typeof turnedAs> = null;
+            try { await this.app.vault.process(file, text => { turn = turnedAs(text, wish); return turn === null || turn === 'moved' ? text : turn.text; }); }
+            catch (error) { if (await this.readNow(file)) throw error; result.cannot.push(image.id); continue; }
+            if (turn === null || turn === 'moved') { result[turn ?? 'cannot'].push(image.id); continue; }
           } else {
             await this.ensureFolder(path.split('/').slice(0, -1).join('/'));
-            await this.app.vault.create(path, withProperty(`---\nimage: ${yamlScalar(`[[${image.path}]]`)}\nimage_graph_id: ${yamlScalar(image.id)}\n---\n`, key, value)!);
-            result.added++; made.push({...image, metadataPath: path});
+            await this.app.vault.create(path, withProperty(`---\nimage: ${yamlScalar(`[[${image.path}]]`)}\nimage_graph_id: ${yamlScalar(image.id)}\n---\n`, wish.key, wish.after!)!);
+            made.push({...image, metadataPath: path});
           }
-          kept.push(entries[n]); progress(result.added, jobs.length);
+          result.done.push(image.id); kept.push(entries[n]); progress(result.done.length, jobs.length);
         }
       } catch (error) {
         failed = error instanceof Error ? error.message : String(error); await this.readNotes(entries);
         // A write that failed can have come through all the same. The note says it.
         if (same('notes', entries[at].after, this.noteSides.get(entries[at].id))) kept.push(entries[at]);
         this.noteSides.clear();
+        // Obsidian empties the file before it writes. On a full disk it stays like that, and only a person can get the text back.
+        const {file, full, image} = jobs[at]; if (file && full && (await this.readNow(file))?.text === '') failed += `. The note of “${this.imageName(image.id)}” is empty now. Get its text back from File recovery`;
       } finally {
         // The notes come first. One without a record is found again by the id in it, and a record without a note is not.
         if (made.length) { await this.writeMany('images', made); for (const image of made) this.images.set(image.id, image); this.snapshot = undefined; }
@@ -586,6 +607,10 @@ export class GraphStore {
     if (failed) throw new Error(`Stopped after ${kept.length.toLocaleString()} of ${jobs.length.toLocaleString()} notes: ${failed}.${kept.length ? ' Undo takes those back.' : ''}`);
     return result;
   }); }
+  private sideAt(text: string, id: string, key: string, path: string): NoteProperty | undefined {
+    const front = readNote(text)?.front, lines = placeOf(text, key);
+    return front && Object.hasOwn(front, key) ? {id, key, value: front[key] as PropertyValue, path, ...(lines ? {lines} : {})} : undefined;
+  }
   /** Null for a note that is gone from the disk, which Obsidian can learn a moment later. */
   private readNow(file: TFile): Promise<{text: string; exact: boolean} | null> { return readMarked(this.app, file).catch(() => null); }
   private noteFile(side: NoteProperty): TFile | null {
@@ -621,7 +646,7 @@ export class GraphStore {
         const now = this.sideIn(text, side);
         left.delete(item.id);
         if (either && same('notes', to, now) && !same('notes', from, now)) return text;
-        const next = !same('notes', from, now) ? null : to ? withProperty(text, side.key, side.value) : withoutProperty(text, side.key, side.fresh);
+        const next = same('notes', from, now) ? turned(text, side.key, from as NoteProperty | undefined, to as NoteProperty | undefined) : null;
         if (next === null) { leave(this.changedSince(item, undefined)); return text; }
         done.add(item.id); return next;
       }); } catch (error) { if (await this.readNow(file)) throw error; leave(`The note of “${name}” cannot be read now.`); }
@@ -631,7 +656,9 @@ export class GraphStore {
   async renamePath(oldPath: string, newPath: string): Promise<void> { await this.mutate(async () => {
     if (oldPath === newPath) return;
     const replace = (path: string) => renamed(path, oldPath, newPath);
-    const updates = [...this.images.values()].map(image => ({image, path: replace(image.path), metadataPath: image.metadataPath ? replace(image.metadataPath) : undefined})).filter(item => item.path !== item.image.path || item.metadataPath !== item.image.metadataPath);
+    // A note can be there without its place in the record, when the app was stopped between the two. Only its first name finds it, and that goes now.
+    const placeOfNote = (image: ImageRecord) => { if (image.metadataPath || replace(image.path) === image.path) return image.metadataPath; const note = this.noteOf(image); return note.state === 'read' ? note.file.path : undefined; };
+    const updates = [...this.images.values()].map(image => { const note = placeOfNote(image); return {image, path: replace(image.path), metadataPath: note ? replace(note) : undefined}; }).filter(item => item.path !== item.image.path || item.metadataPath !== item.image.metadataPath);
     // The rename has happened, so it cannot be refused. A record that cannot be written follows
     // in memory now and in its file when the file can be read again.
     try { await this.shards.check('images', updates.filter(item => this.persistedImages.has(item.image.id)).map(item => item.image.id)); }
@@ -878,7 +905,7 @@ export class GraphStore {
     let did: void | readonly Entry[];
     try { did = await write(); } catch (error) { await this.reread(entries); throw error; }
     if (did && did.length < entries.length) this.history.cut(step, did);
-    if (!did || did.length) await this.history.finish(step, this.look);
+    if (!did || did.length) this.history.finish(step, this.look);
   }
 
   /** After a write that failed half way, take these records from their files: memory still has them as they were. */

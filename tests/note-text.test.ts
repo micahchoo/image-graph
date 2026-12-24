@@ -47,8 +47,8 @@ describe('a change that a person makes in the graph', () => {
  });
  it('changes only the property that was changed in the panel', async () => {
   const {store, file, was} = await started(`${own}connections:\n  - "${LINK}"\n`);
-  await store.writeMetadata(A, {...await store.readMetadata(A), artist: 'Monet'}); expect(file.text).toBe(was.text.replace("'Turner'", '"Monet"'));
-  const {list: _gone, ...rest} = await store.readMetadata(A); await store.writeMetadata(A, rest); expect(file.text).toBe(was.text.replace("'Turner'", '"Monet"').replace('list: "a, b"\n', ''));
+  await store.writeMetadata(A, {...await store.readMetadata(A), artist: 'Monet'}); expect(file.text).toBe(was.text.replace("'Turner'", "'Monet'"));
+  const {list: _gone, ...rest} = await store.readMetadata(A); await store.writeMetadata(A, rest); expect(file.text).toBe(was.text.replace("'Turner'", "'Monet'").replace('list: "a, b"\n', ''));
  });
  it('changes only the name of the image when the image is renamed', async () => {
   const {vault, store, file, was} = await started(`${own}connections:\n  - "${LINK}"\n`);

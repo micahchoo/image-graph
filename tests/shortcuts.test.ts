@@ -24,6 +24,12 @@ describe('canvas shortcuts', () => {
   expect(press('ContextMenu')).toEqual({kind:'menu'});
  });
 
+ it('opens describe once, also when the key is held', () => {
+  expect(press('d')).toEqual({kind:'describe'});
+  expect(press('d',{repeat:true})).toBeNull();
+  expect(press('d',{ctrlKey:true})).toBeNull();
+ });
+
  it('separates going home from the three zoom presets', () => {
   expect(press('0')).toEqual({kind:'home'});
   expect(press('0',{shiftKey:true})).toEqual({kind:'zoom',to:'reset'});

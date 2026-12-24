@@ -1,3 +1,38 @@
+# 0.8.0
+
+Write a property on the images themselves, one image after another or many at once.
+
+- Press `D`, or select **Describe** in the toolbar, and choose a property such as “artist”. Each image that is large enough on the screen then shows its value on itself, or that it has none.
+- Type a value and press `Enter`. The graph writes it and goes to the next image without one. In our test, 30 images with 3 properties each took 4 clicks and about 180 keys that are not letters. With the panel of 0.7.0 it was 180 clicks and about as many such keys, and with its window for many images 196 clicks.
+- Select several images to write the same value on all of them: with `Shift`, with a band, or on a phone with **Select several**. The text you typed stays while you select more images.
+- You see each change before it is written. The new value stands on the image, the old one is struck through, and a sentence names the property, how many notes change and which values go. When the images do not say the same, the field is empty and says so, and `Enter` there changes nothing.
+- The type of a value, its quotes, its place in the note and the remark behind it stay as you wrote them. Lists that differ keep their items and get the new ones.
+- Just before each write, the note is read again. If it says something else than you saw, it stays as it is.
+- One press is one undo, also after a restart. **Stop** ends a long work before the next note. If you stop it, or if Obsidian stops in the middle, the undo is about the notes that were written.
+- What you type belongs to the images and the property that you see at that moment. If you go to another image or another property before you write, the text goes to the list **Not written yet** in the bar, with its image and its property. A write that fails goes there too, with the reason. **Write** writes it where you meant it, **Edit** puts it back in the field, **Drop** removes it, and **Put back** or `Ctrl+Z` takes back a drop.
+- This list stays on this device until each text is written or dropped, also after you close the tab or Obsidian, or when Obsidian stops in the middle. It is not in your vault and it is not synced. After a start nothing in it is written by itself: you see what the note says now, and you press **Write**.
+- While a value is on its way to its note, the image says “saving”.
+- **Describe these…** in the menu of selected or found images goes through only those.
+- Undo keeps the last 200 changes. Before, it kept 50.
+
+Limits:
+
+- A value with several lines, or with parts of its own, is not changed here. Change it in the note.
+- One press writes one property.
+- A value with a remark on its line can be changed, but not taken out, because the remark would go too. The message names the note.
+- To write on 1,000 images takes time, because Obsidian writes or makes each note: 12 to 24 seconds in our tests on a busy computer, and 20 to 32 seconds with **Add a property** of 0.7.0. With 1,000 images selected, a key showed its result in about 70 milliseconds; with one image, in less than 10.
+- An undo leaves the notes that were made for a value, because undo does not delete files.
+- If a data file is damaged, an image that has no note can need that file. Then nothing of that press is written, and **Not written yet** names the file.
+- If the computer stops Obsidian in the moment of a write, Obsidian can leave that one note empty. The same can happen when the disk is full; then the bar names the note. Get the note back from File recovery or your sync history.
+- The list **Not written yet** is only on this device. Obsidian does not remove it when you uninstall the plugin. Use **Drop all** in the list before that.
+- If Obsidian is killed while you type, the letters of the last moment can be missing in the list.
+- If Obsidian is killed in the first moment of a redo, and a note of that step was changed since, the graph can take the redo as done. Use Undo, then Redo.
+- If you go back to 0.7.0, it refuses to undo a change of 0.8.0 that wrote over a value or took one out, and then changes nothing. In 0.8.0 you can undo it again.
+
+Also corrected: when nobody changed the property since then, its undo gives the same text as before, also the quotes, the order of the lines and remarks between the items of a list. When Obsidian stopped just after it made a note, and the image then got another name, the image kept no link to that note and could get a second one.
+
+Your data files have the same form as before. Tested in a desktop vault and in phone emulation. The names that a screen reader gets were checked, but no screen reader was used. A real sync between two devices was not tested; the changes of a second device were written into the vault as files.
+
 # 0.7.0
 
 Find images by property, tag or relation, and use all of them at once.

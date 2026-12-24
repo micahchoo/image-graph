@@ -135,6 +135,50 @@ If Obsidian stopped in the middle, the undo and the redo are about the notes tha
 A note in which the property changed since then stays as it is, and so does one with a remark on that line. The message says how many notes stay as they are, and names two of them. When there are more, look for the property in **Find**: the notes that still have it are the ones that stayed.
 Notes that were made for the property stay, because undo does not delete files.
 
+### Describe images
+
+Press `D`, or select **Describe** in the toolbar, to write a property on the images themselves.
+The command palette has it as **Write a property on the images**. The menu of selected or found images has **Describe these…**, which goes through only those images.
+
+1. Type the name of a property, or select one that your notes have, and press `Enter`. Each image that is large enough on the screen then shows its value for it, or “no artist”.
+2. Type the value. It shows on the image before anything is written, and a value that goes is struck through. A sentence names the property, how many notes change and what is written over.
+3. Press `Enter` or select **Write**. The next image without a value comes into view.
+
+| To do this | Do this |
+| --- | --- |
+| Go to another image | `Page Down`, `Page Up`, the arrow buttons, or select the image |
+| Write on several images at once | Shift-click them, shift-drag a band, or use **Select several** and tap them. **Select all** takes every image that takes part |
+| Use a value that your notes have | `Arrow down`, or select it below the field. This fills the field and writes nothing |
+| Take a value out | Empty the field and press `Enter` |
+| Write text that is under **Not written yet** | **Write** in its row. **Edit** puts it back in the field with its image and its property, **Drop** removes it. A drop can be taken back with **Put back** |
+| Drop what you typed | `Escape`. A second `Escape` closes the bar |
+| Undo | `Ctrl` or `⌘` with `Z` while the field has no new text. With new text, it is the undo of the field |
+
+When the selected images do not say the same, the field is empty, and `Enter` in the empty field changes nothing.
+What you type then goes on all of them. Lists are different: they keep their items and get the new ones.
+`Enter` that you hold down writes once.
+
+What you type belongs to the images and the property that you see at that moment.
+If you go to another image or choose another property before you write, the text goes to **Not written yet**, a list at the bottom of the bar. Each row names the text, the property and the images.
+Text also goes there when a write fails, when a note changed since you saw it, or when Obsidian has not read the note yet. In the last case it is written by itself as soon as the note turns out to have no value.
+The list is the same in each tab of the graph. It stays on this device until you write or drop each text, also when you close the tab or Obsidian. It is not in your vault, and a sync does not carry it. When no list is on the screen, a message says how many texts wait, and **Show** opens the list.
+After a start nothing in the list is written by itself. Each row says what the note says now, and you press **Write**.
+When you drop a text by mistake, select **Put back** in its place, or press `Ctrl` or `⌘` with `Z` before the next write. This is possible until you close the bar.
+**Drop all** empties the list. Do this before you uninstall the plugin, because Obsidian does not remove what a plugin keeps on the device.
+
+A value keeps its type, its quotes, its place in the note and the remark behind it.
+A list is typed in one line with commas. An item with a comma stands in quotes.
+A property that holds a number or yes and no takes only that. To write text there, put it in quotes.
+A new property gets the type that most of your notes give it.
+A value with several lines, or with parts of its own, is not changed here. Change it in the note.
+A value with a remark on its line can be changed, but not taken out, because the remark would go too.
+
+The note of each image is read again just before it is written. When it says something else than you saw, it stays as it is, and your text goes to **Not written yet**.
+While a value is on its way to its note, the image says “saving”.
+A longer work, on more than 20 notes, shows how far it is. **Stop** ends it before the next note. You can go on with other images meanwhile.
+Each press is one undo, also when it was stopped or when Obsidian closed in the middle.
+A note that is made for a value stays after an undo.
+
 ### Go to one image
 
 Right-click an image in the file explorer and select **Find in image graph**.
@@ -266,14 +310,14 @@ The message gives the reason, and nothing is changed.
 If there is an older step, undo again to go past the refused one. The refused step stays, and works when the cause is gone.
 If you renamed an image, the undo moves the image back and keeps the new name.
 
-Undo keeps the last 50 changes, or fewer when they are very large (8 MB together).
+Undo keeps the last 200 changes, or fewer when they are very large (8 MB together).
 They are stored on this device, outside the vault, so they do not sync. Each device undoes only its own changes.
 If you move the vault folder or add the vault to Obsidian again, undo starts empty.
 The history stays on the device when you remove the plugin.
 
 You cannot undo these:
 
-- Text and properties in companion notes, except a property that you gave to many images at once. The note editor and File recovery cover the others.
+- Text and properties in companion notes, except a property that you wrote with **Describe** or gave to many images at once. The note editor and File recovery cover the others.
 - The companion note that a first region, connection or property makes. It stays, and it can hold your text.
 - The image file made by **Create image from region**. You can undo its connection and its place in the graph. Delete the file yourself.
 - Exports, note blocks and repairs of damaged data files. A repair saves an exact copy first.

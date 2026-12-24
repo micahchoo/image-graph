@@ -244,3 +244,34 @@
  .image-graph-find .image-graph-icon-button{min-width:40px;min-height:40px}
  .image-graph-find-value{min-height:44px}
 }
+/* The bar for writing on the images. Its rows keep their height, so no button moves while a person types. */
+.image-graph-describe{position:absolute;top:10px;left:10px;z-index:3;display:flex;flex-direction:column;gap:6px;width:min(540px,calc(100% - 20px));max-height:calc(100% - 58px);overflow-y:auto;overscroll-behavior:contain;padding:8px;font-size:var(--font-ui-small);background:var(--background-primary);border:1px solid var(--background-modifier-border);border-radius:var(--radius-m);box-shadow:var(--shadow-s)}
+.image-graph-damage:not(.is-hidden)~.image-graph-describe{top:52px;max-height:calc(100% - 100px)}
+.image-graph-describe.is-hidden,.image-graph-describe .is-hidden,.is-describing>.image-graph-card,.is-describing>.image-graph-path{display:none}
+.image-graph-describe>*{flex-shrink:0}
+.image-graph-describe-line{display:flex;align-items:center;gap:6px}
+.image-graph-describe-line>input{flex:1 1 0;min-width:0}
+.image-graph-describe-write{flex:none;min-width:72px}
+.image-graph-describe-tells{height:2.7em;overflow-y:auto;line-height:1.35;overflow-wrap:anywhere}
+.image-graph-describe-tells.is-problem{color:var(--text-error)}
+.image-graph-describe-offers{display:flex;gap:4px;height:36px;padding:2px;overflow-x:auto;overflow-y:hidden}
+.image-graph-describe-offers>button{flex:none;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block;font-size:var(--font-ui-smaller)}
+.image-graph-describe-about{flex:1 1 auto;min-width:0;color:var(--text-muted);font-size:var(--font-ui-smaller);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.image-graph-describe-foot>button{flex:none;font-size:var(--font-ui-smaller)}
+.image-graph-describe-foot>button.is-active{background:var(--interactive-accent);color:var(--text-on-accent)}
+.image-graph-describe-drafts{display:flex;flex-direction:column;gap:6px;max-height:210px;overflow-y:auto;padding-top:6px;border-top:1px solid var(--background-modifier-border)}
+.image-graph-describe-title{font-weight:var(--font-semibold)}
+.image-graph-describe-title .image-graph-describe-why{font-weight:var(--font-normal)}
+.image-graph-describe-title,.image-graph-describe-over,.image-graph-describe-draft{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.image-graph-describe-words{flex:1 1 0;min-width:0;overflow-wrap:anywhere;user-select:text}
+.image-graph-describe-over .image-graph-describe-words{color:var(--text-muted)}
+.image-graph-describe-why{color:var(--text-muted);font-size:var(--font-ui-smaller)}
+.image-graph-describe-title>button,.image-graph-describe-over>button,.image-graph-describe-draft>button{flex:none;font-size:var(--font-ui-smaller)}
+@media(max-width:600px){
+ .image-graph-describe{top:6px;left:6px;width:calc(100% - 12px);max-height:58%}
+ .image-graph-describe button{min-height:40px}
+ .image-graph-describe .image-graph-icon-button{min-width:40px}
+ .image-graph-describe-offers{height:46px}
+}
+/* In a low window, or above the keyboard of a phone, the image that is written on needs the room more than the offers do. */
+@media(max-height:560px){.image-graph-describe,.image-graph-damage:not(.is-hidden)~.image-graph-describe{max-height:max(138px,46%)}}

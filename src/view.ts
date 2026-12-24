@@ -11,6 +11,8 @@ import {EXPLORE_LIMIT, Exploration} from './exploration';
 import {fingerprint, readBlock, savedFind, writeBlock, type SavedExploration, type SavedFind} from './saved-exploration';
 import {FindPanel} from './find-panel';
 import {findNews} from './find-news';
+import {DescribeBar} from './describe-bar';
+import {readingOrder} from './describing';
 import {PropertyModal} from './property-modal';
 import {NO_QUESTION, asks, describe, fieldOffers, images as countImages, readQuestion, writeQuestion, type Question} from './question';
 import {isProperty} from './facts';
@@ -57,6 +59,8 @@ const FOOTER_BAND=35;
 const FOUND_MS=160;
 /** Narrower than this and the pane is not laid out yet, whatever the observer says. */
 const MIN_VIEWPORT=200;
+/** An image narrower than this shows too little of what is written on it. */
+const READABLE=130;
 const copy=(r:Rect):Rect=>({x:r.x,y:r.y,width:r.width,height:r.height});
 const relation=(e:EdgeRecord)=>relationOf(e.properties)??'related to';
 
@@ -157,6 +161,7 @@ export class ImageGraphView extends ItemView {
  private opened:{view:Rect;camera:Camera}|null=null;
  private keptState:unknown[]=[''];
  private finder!:FindPanel;
+ private describer!:DescribeBar;
  /** The images of the question, for the frame. The same object until the answer changes. */
  private foundSet:ReadonlySet<string>|null=null;
  private foundOf:readonly string[]|null=null;
@@ -195,6 +200,7 @@ export class ImageGraphView extends ItemView {
  /** One image chosen is one file, and the explorer follows it as it follows the open note.
   * Both writers of the selection — `setSelection` and `select` — end here. */
  private followSelection(){
+  if(!this.drag)this.describer?.follow();
   const images=this.scene.selectedImages,single=images.size===1?[...images][0]:null;
   if(single===this.mirrored)return;
   this.mirrored=single;if(single)this.host.showInExplorer(single);
@@ -234,6 +240,7 @@ export class ImageGraphView extends ItemView {
    menu.showAtPosition({x:rect.left,y:rect.bottom});
   });
   button(bar,'Find',()=>this.findImage()).setAttribute('aria-label','Find images by a word, a property, a tag or a relation');
+  button(bar,'Describe',()=>this.describe()).setAttribute('aria-label','Write a property on the images');
   button(bar,'Saved',()=>this.pickExploration()).setAttribute('aria-label','Open a saved exploration');
   /* One group for the five tools. Rectangle, polygon and connect had no button at all, so
    * somebody who never pressed R and never right-clicked could not draw a region. The label
@@ -311,6 +318,11 @@ export class ImageGraphView extends ItemView {
    toggle:id=>{const next=new Set(this.selected);if(!next.delete(id))next.add(id);this.setSelection(imageSelection([...next]));this.openInspectorIfOpen();this.schedule();},
    select:ids=>this.selectFound(ids),explore:ids=>{this.finder.close();this.exploreImages(ids);},save:()=>this.saveFind(),menu:at=>this.findMenu(at),closed:()=>{this.canvas.focus();this.schedule();}});
   this.register(()=>this.finder.destroy());
+  this.describer=new DescribeBar(body,{noteFront:id=>this.host.noteFront(id),fronts:()=>this.snapshot.images.map(({id})=>this.host.noteFront(id)),order:()=>this.reading(),selected:()=>[...this.selected].filter(id=>this.positions.has(id)),
+   select:ids=>{this.setSelection(imageSelection([...ids]));this.bringToHand();this.openInspectorIfOpen();this.schedule();},image:id=>{const image=this.scene.images.get(id);return image&&!image.missing?{name:this.scene.fullName(id),path:image.path}:null;},drafts:this.host.drafts,tellDrafts:()=>this.host.tellDrafts(),
+   change:(label,changes,progress,stop)=>this.host.changeProperty(label,changes,progress,stop),travel:direction=>this.run(()=>this.host[direction]()),undoLast:()=>{const step=this.host.nextStep('undo');return step&&(()=>this.host.undo(step.id));},
+   redraw:()=>this.schedule(),closed:()=>{body.removeClass('is-describing');if(this.active){this.canvas.focus();this.schedule();}}});
+  this.registerEvent(this.app.metadataCache.on('changed',()=>this.describer.heard()));
   this.pathText=body.createDiv({cls:'image-graph-path is-hidden'});
   this.inspector=body.createDiv({cls:'image-graph-inspector is-hidden'});
   this.registerDomEvent(this.canvas,'pointerdown',event=>this.pointerDown(event));
@@ -323,7 +335,7 @@ export class ImageGraphView extends ItemView {
   this.registerDomEvent(this.canvas,'wheel',event=>this.wheel(event),{passive:false});
   this.registerDomEvent(this.canvas,'keydown',event=>this.keydown(event));this.registerDomEvent(this.canvas,'keyup',event=>{if(event.code==='Space')this.space=false;});
   this.registerDomEvent(this.win,'blur',()=>this.cancel());
-  this.observer=new ResizeObserver(()=>{const ratio=this.win.devicePixelRatio||1;this.canvas.width=Math.max(1,Math.round(this.canvas.clientWidth*ratio));this.canvas.height=Math.max(1,Math.round(this.canvas.clientHeight*ratio));this.fitOnce();this.schedule();});this.observer.observe(stage);
+  this.observer=new ResizeObserver(()=>{const ratio=this.win.devicePixelRatio||1;this.canvas.width=Math.max(1,Math.round(this.canvas.clientWidth*ratio));this.canvas.height=Math.max(1,Math.round(this.canvas.clientHeight*ratio));this.fitOnce();if(this.describer?.focused)this.bringToHand();this.schedule();});this.observer.observe(stage);
   // A theme change alters every colour the canvas reads, and nothing else redraws it.
   this.registerEvent(this.app.workspace.on('css-change',()=>{this.renderer.invalidate();this.schedule();}));
   const {vault}=this.app,touched=(file:{path:string})=>{if(file.path===this.note?.path)this.checkNoteSoon();};
@@ -333,13 +345,13 @@ export class ImageGraphView extends ItemView {
   this.unsubscribeJobs=this.host.subscribeJobs(()=>this.schedule());
   this.refresh();
  }
- async onClose():Promise<void>{if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
+ async onClose():Promise<void>{this.describer?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
  private refresh(){
   if(!this.active)return;
   this.scene.refresh();this.hoverRead=null;
   if(this.draft?.kind==='resize'&&!this.scene.regions.has(this.draft.regionId))this.draft=null;
   this.fillRelations();
-  if(this.exploration)this.rebuild(false);this.fitOnce();this.schedule();
+  if(this.exploration)this.rebuild(false);this.fitOnce();this.schedule();this.describer?.heard();
  }
  private fillRelations(){
   const value=this.exploration?.relation??this.exploration?.filter??'';this.relationSelect.empty();this.relationSelect.createEl('option',{attr:{value:''},text:this.exploration?.relation?'Leave this relation':'All relations'});for(const label of [...new Set([...this.snapshot.edges.map(relation),value])].filter(Boolean).sort())this.relationSelect.createEl('option',{attr:{value:label},text:label});this.relationSelect.value=value;
@@ -375,7 +387,7 @@ export class ImageGraphView extends ItemView {
    marquee:drag?.kind==='marquee'&&drag.marquee?{start:drag.start,last:drag.marquee.last}:null,
    draft:this.draft,
    zooming:Boolean(this.zoomCursor||this.pinch),
-   highlight:new Set(this.path().map(step=>step.edge.id)),found:this.foundSet,
+   highlight:new Set(this.path().map(step=>step.edge.id)),found:this.describer.open?this.describer.taking:this.foundSet,plate:this.describer.open?id=>this.describer.plate(id):null,
   });
   this.stats={visible,drawMs:performance.now()-start,frameMs:this.lastDraw?start-this.lastDraw:0};this.lastDraw=start;
   const filter=this.exploration?.filter??'',steps=this.path();
@@ -395,7 +407,7 @@ export class ImageGraphView extends ItemView {
  }
  /** The panel shows what is selected and which images are here, and it is not drawn again for each frame. */
  private finderKey:unknown[]=[];
- private syncFinder(){const key=[this.selection,this.positions,this.exploring,this.host.damagedFiles().length];if(key.every((value,n)=>value===this.finderKey[n]))return;this.finderKey=key;this.finder.refresh();}
+ private syncFinder(){const key=[this.selection,this.positions,this.exploring,this.host.damagedFiles().length];if(key.every((value,n)=>value===this.finderKey[n]))return;this.finderKey=key;this.finder.refresh();this.describer.refresh();}
  /** Every colour the canvas uses, read from the theme each frame. */
  private palette(){return themePalette(this.win.getComputedStyle(this.contentEl));}
  private syncModeBar(){
@@ -448,7 +460,7 @@ export class ImageGraphView extends ItemView {
  /** Said aloud, not printed: the tool and the selection are the two things a person who
   * cannot see the canvas has no other way to learn. Never mid-gesture. */
  private announce(){
-  if(this.drag)return;
+  if(this.drag||this.describer.open)return;
   const tool=this.mode==='select'?'Navigate':this.mode==='move'?'Move':this.mode==='rect'?'Region':this.mode==='polygon'?'Polygon':'Connect';
   const what=this.selection.kind==='edge'?'connection selected':this.selection.kind==='region'?'region selected'
    :this.selected.size?`${this.selected.size} image${this.selected.size===1?'':'s'} selected`:'nothing selected';
@@ -457,10 +469,36 @@ export class ImageGraphView extends ItemView {
   this.announced=text;this.announcer.setText(text);
  }
  private zoomStep(factor:number){const r=this.canvas.getBoundingClientRect();this.zoomAt(factor,{x:r.left+r.width/2,y:r.top+r.height/2});}
+ /** Images in the order in which they are read. Sorting thousands of them for every key would be felt. */
+ private readingOf:{places:unknown;images:unknown;ids:string[]}|null=null;
+ private reading():readonly string[]{
+  const {positions,snapshot}=this;if(this.readingOf?.places!==positions||this.readingOf.images!==snapshot.images||this.readingOf.ids.length!==positions.size)this.readingOf={places:positions,images:snapshot.images,ids:readingOrder(positions)};
+  return this.readingOf.ids;
+ }
+ /** Write on the images: on the ones that are selected or found, or on all of them. */
+ describe(ids?:readonly string[]){
+  if(!this.positions.size){say('This vault has no images yet.');return;}
+  if(this.describer.open&&!ids){this.describer.focus();return;}
+  const some=ids??(this.selected.size>1?[...this.selected]:this.finder.open&&this.foundOf?this.foundOf:null),here=some?.filter(id=>this.positions.has(id));
+  if(some&&!here?.length){say(this.exploration?'None of these images is in this exploration. Go back to the vault first.':'None of these images is in the graph now.');return;}
+  if(this.describer.open)this.describer.close();
+  this.cancel();if(this.finder.open)this.finder.close();this.canvas.parentElement?.parentElement?.addClass('is-describing');
+  unsay('draft');this.describer.start(here??null);
+ }
+ /** Bring what is in hand to where it can be seen beside the bar, large enough to read what is on it. */
+ private bringToHand(){
+  const ids=[...this.selected],one=ids.length===1?this.positions.get(ids[0]):undefined,all=this.scene.bounds(ids),width=this.canvas.clientWidth,height=this.canvas.clientHeight;if(!all||width<MIN_VIEWPORT)return;
+  if(!one){this.fit(all);return;}
+  const {left,top}=this.covered(),room={width:width-left,height:height-top-FOOTER_BAND};let camera:Camera={...this.camera,x:this.camera.x-left,y:this.camera.y-top};
+  const fits=Math.min(room.width*.8/one.width,room.height*.8/one.height);
+  if(one.width*camera.scale<READABLE&&camera.scale<fits*.9||camera.scale>fits*1.2){const scale=Math.min(fits,READABLE*1.3/one.width);camera={scale,x:room.width/2-(one.x+one.width/2)*scale,y:room.height/2-(one.y+one.height/2)*scale};}
+  camera=scrollIntoView(camera,one,room,Math.min(24,room.height*.08));
+  this.camera={scale:camera.scale,x:camera.x+left,y:camera.y+top};this.schedule();
+ }
  /** Find an image by name or folder, from anywhere. */
  findImage(){
   if(!this.snapshot.images.some(image=>!image.missing)){say('This vault has no images yet.');return;}
-  this.finder.show();this.answered();
+  this.describer.close();this.finder.show();this.answered();
  }
  /** Everything the canvas does with the answer: the other images step back while the question stands. */
  private answered(){
@@ -480,6 +518,7 @@ export class ImageGraphView extends ItemView {
  private findMenu(at:{clientX:number;clientY:number}){
   const {ids}=this.finder,menu=new Menu(),many=countImages(ids.length),item=(label:string,icon:string,action:()=>void)=>{menu.addItem(i=>i.setTitle(label).setIcon(icon).onClick(action));};
   if(ids.length){
+   item(`Describe ${ids.length===1?'this image':`these ${many}`}…`,'pencil',()=>this.describe(ids));
    item(`Add a property to ${ids.length===1?'this image':`these ${many}`}…`,'list-plus',()=>this.addProperty(ids));
    item(`Save ${ids.length===1?'this image':`these ${many}`} as editable Canvas`,'download',()=>this.run(()=>this.host.exportCanvas(this.rowsFrame(ids))));menu.addSeparator();
   }
@@ -583,8 +622,10 @@ export class ImageGraphView extends ItemView {
   if(this.mode==='select'){this.hover=this.hit(p);return;}
   const endpoint=this.scene.endpointAt(p);this.hover=endpoint?{endpoint}:null;
  }
+ /** The field of the bar had the focus before this press. On a phone, that is an open keyboard. */
+ private typing=false;
  private pointerDown(event:PointerEvent){
-  if(event.button!==0&&event.button!==1)return;this.canvas.focus();this.canvas.setPointerCapture(event.pointerId);this.pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});this.clearLongPress();
+  if(event.button!==0&&event.button!==1)return;this.typing=this.describer.focused;this.canvas.focus();this.canvas.setPointerCapture(event.pointerId);this.pointers.set(event.pointerId,{x:event.clientX,y:event.clientY});this.clearLongPress();
   if(this.pointers.size>1){const [a,b]=[...this.pointers.values()];this.pinch=pinchFrom(a,b);this.drag=null;return;}
   // Read fresh rather than trusting the last frame's hover: a fast pointer can arrive
   // between frames, and a press must land on what is under it now.
@@ -629,13 +670,15 @@ export class ImageGraphView extends ItemView {
   if(drag.kind==='waiting'&&!drag.forcePan){
    if(this.mode==='connect'&&drag.hit&&'endpoint'in drag.hit)this.connect(drag.hit.endpoint);
    else if(this.mode==='polygon'&&drag.hit&&'endpoint'in drag.hit){const imageId=drag.hit.endpoint.imageId,r=this.positions.get(imageId)!;if(!this.draft)this.draft={kind:'polygon',imageId,points:[]};const polygon=this.polygon;if(polygon?.imageId===imageId){const p=this.world(event),point={x:clamp((p.x-r.x)/r.width,0,1),y:clamp((p.y-r.y)/r.height,0,1)},first=polygon.points[0],last=polygon.points.at(-1);if(first&&polygon.points.length>=3&&Math.hypot((point.x-first.x)*r.width,(point.y-first.y)*r.height)*this.camera.scale<10)this.finishPolygon();else if(!last||Math.hypot((point.x-last.x)*r.width,(point.y-last.y)*r.height)*this.camera.scale>3)polygon.points.push(point);this.setSelection(imageSelection([imageId]));}}
-   else this.select(drag.hit,event.shiftKey);
+   else if(drag.hit||!this.describer.several)this.select(drag.hit,event.shiftKey||this.describer.several);
   }else if(drag.kind==='image'&&drag.origins){const moved=this.scene.movedRecords(drag.origins.keys());this.renderer.invalidate();
    if(!this.exploration&&moved.length)this.saveMoved(moved);}
   else if(drag.kind==='marquee'&&!this.inspector.hasClass('is-hidden'))this.renderInspector();
   else if(drag.kind==='handle'&&this.draft?.kind==='resize'){const resize=this.draft;this.draft=null;const region=this.scene.regions.get(resize.regionId);
    if(region&&JSON.stringify(region.shape)!==JSON.stringify(resize.shape))this.run(()=>this.host.saveRegion({...region,shape:resize.shape}));}
   else if(drag.kind==='region'&&this.draft?.kind==='region'){const d=this.draft,r=this.positions.get(d.imageId)!;this.draft=null;const shape=regionFromDrag(d.start,d.last,r);if(shape.width*r.width*this.camera.scale>4&&shape.height*r.height*this.camera.scale>4)this.createRegion(d.imageId,shape);}
+  // What was pressed is what is written on next, so the field has the focus again. A finger that did not open the keyboard does not get one.
+  if(this.describer.open&&this.mode==='select'){this.describer.follow();if(event.pointerType!=='touch'||this.typing)this.describer.focus();}
   this.schedule();
  }
  private syncModeButtons(){
@@ -695,6 +738,7 @@ export class ImageGraphView extends ItemView {
    case'save':return this.saveExploration();
    case'open':return this.pickExploration();
    case'find':return this.findImage();
+   case'describe':return this.describe();
    case'home':return this.exploration?this.exitExploration():this.fit();
    case'zoom':return this.zoomPreset(command.to);
    case'finish':if(this.mode==='polygon')this.finishPolygon();return;
@@ -799,6 +843,7 @@ export class ImageGraphView extends ItemView {
    item('Open image','image',()=>this.run(()=>this.host.openImage(e.imageId)));
    item('Open companion note','file-text',()=>this.run(()=>this.host.openCompanion(e.imageId)));
    if(this.host.annotationAvailable())item('Annotate in Image Annotation','pen-tool',()=>this.run(()=>this.host.annotateInAnnotation(e.imageId)));
+   item(`Describe ${these}…`,'pencil',()=>this.describe(ids));
    if(many)item(`Add a property to ${these}…`,'list-plus',()=>this.addProperty(ids));
    if(!ex&&!everything){section();item(`Return ${these} to the grid`,'layout-grid',()=>this.returnToGrid(ids));}
   }else if(hit){
@@ -814,6 +859,7 @@ export class ImageGraphView extends ItemView {
    if(left.length)item(left.length===1?`Go back to ${this.leftName(left[0])}`:'Go back to an exploration you left…','undo',()=>this.pickLeft());
    section();
    if(ex)item('Back to the vault','arrow-left',()=>this.exitExploration());
+   item('Describe images…','pencil',()=>this.describe());
    item('Fit everything','maximize',()=>this.fit());
    if(this.selected.size)item('Zoom to the selection','zoom-in',()=>this.zoomPreset('selection'));
    section();
@@ -979,8 +1025,10 @@ export class ImageGraphView extends ItemView {
  focusImage(imageId:string){const r=this.positions.get(imageId)??this.scene.images.get(imageId);if(!r)return;this.setSelection(imageSelection([imageId]));const {left,top}=this.covered(),camera=fitBox(r,{width:this.canvas.clientWidth-left,height:this.canvas.clientHeight-top},{padX:80,padY:100,minScale:.01,maxScale:1.8});this.camera={...camera,x:camera.x+left,y:camera.y+top};this.schedule();}
  /** What the find panel covers, at the left or on a phone at the top. */
  private covered():{left:number;top:number}{
-  const {el,open}=this.finder,{clientWidth,clientHeight}=this.canvas;if(!open||clientWidth<MIN_VIEWPORT)return{left:0,top:0};
+  const {clientWidth,clientHeight}=this.canvas,panel=this.describer?.open?this.describer:this.finder,{el,open}=panel;if(!open||clientWidth<MIN_VIEWPORT)return{left:0,top:0};
   const width=el.offsetLeft+el.offsetWidth,height=el.offsetTop+el.offsetHeight;
+  // The bar for writing is wide and low, so the images go below it as long as there is room.
+  if(panel===this.describer&&clientHeight-height>=110)return{left:0,top:height};
   return clientWidth-width>=MIN_VIEWPORT?{left:width,top:0}:clientHeight-height>=MIN_VIEWPORT?{left:0,top:height}:{left:0,top:0};
  }
  revealExtracted(imageId:string,parentImageId:string){this.refresh();if(this.exploration){this.exploration.expand(parentImageId);this.rebuild(false);}this.focusImage(imageId);}

@@ -79,7 +79,8 @@ export class DeviceList {
  }
  async write(items: unknown): Promise<void> { const work = (await this.open()).transaction('list', 'readwrite'); work.objectStore('list').put({id: 1, items}); await settled(work); }
  close(): void { void this.db?.then(db => db.close(), () => undefined); }
- private open(): Promise<IDBDatabase> { return this.db ??= openDatabase(this.factory, this.name, ['list']); }
+ /** One that did not answer is asked again the next time. */
+ private open(): Promise<IDBDatabase> { return this.db ??= openDatabase(this.factory, this.name, ['list']).catch((error: unknown) => { this.db = undefined; throw error; }); }
 }
 
 /**

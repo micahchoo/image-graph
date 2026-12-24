@@ -37,7 +37,7 @@ export class GraphScene {
  private byId = new Map<string, ImageRecord>();
  private regionById = new Map<string, RegionRecord>();
  private byImage = new Map<string, RegionRecord[]>();
- private names = new Map<string, string>();
+ private names = new Map<string, string>(); private twins: Map<string, string[]> | null = null;
  private wholePositions = new Map<string, Rect>();
  private wholeIds: readonly string[] = [];
  private index: {ids: readonly string[]; positions: Map<string, Rect>; version: number; value: SpatialIndex} | null = null;
@@ -61,6 +61,14 @@ export class GraphScene {
  get regions(): ReadonlyMap<string, RegionRecord> { return this.regionById; }
  regionsOf(imageId: string): readonly RegionRecord[] { return this.byImage.get(imageId) ?? []; }
  caption(imageId: string): string { return this.names.get(imageId) ?? 'Image'; }
+ /** The caption, and the folder when another image has the same one. For a sentence that is read away from the image. */
+ fullName(imageId: string): string {
+  const name = this.caption(imageId), image = this.byId.get(imageId); if (!image) return name;
+  if (!this.twins) { this.twins = new Map(); for (const {id, path, missing} of this.data.images) if (!missing) { const own = this.caption(id); this.twins.set(own, [...this.twins.get(own) ?? [], path]); } }
+  const twins = this.twins.get(name) ?? []; if (twins.length < 2) return name;
+  const folderOf = (path: string) => path.split('/').slice(0, -1).join('/'), folder = folderOf(image.path), beside = twins.filter(path => folderOf(path) === folder).length > 1;
+  return `${beside ? image.path.split('/').pop() : name} (${folder || 'top folder'})`;
+ }
 
  /**
   * Take the graph again and derive everything from it.
@@ -69,7 +77,7 @@ export class GraphScene {
   * the map and must not reach the snapshot. A selection whose image has gone is dropped.
   */
  refresh(): void {
-  this.data = this.host.getSnapshot();
+  this.data = this.host.getSnapshot(); this.twins = null;
   this.byId = new Map(this.data.images.map(image => [image.id, image]));
   this.regionById = new Map(this.data.regions.map(region => [region.id, region]));
   this.byImage.clear();

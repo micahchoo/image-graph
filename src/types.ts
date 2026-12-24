@@ -3,6 +3,7 @@ import type {JobState} from './jobs';
 import type {DamageReport, RepairResult} from './damage';
 import type {StepView} from './history';
 import type {ExplorationNotes} from './explorations';
+import type {Drafts} from './drafts';
 import type {Kept, LeftExplorations} from './exploration-session';
 import type {FindIndex} from './find-index';
 
@@ -68,8 +69,20 @@ export interface PropertyPlan {add: string[]; has: number; noNote: number;
  /** Notes that cannot be read now, or that are not there although the graph knows them. */
  cannot: number}
 export interface PropertyAdded {added: number; had: number; /** Images whose notes could not take it, by name. */ cannot: string[]; /** Images it did not come to, because it was told to stop. */ stopped?: number}
-/** One property for many images. It never writes over one that is there. */
+/** `none` is an image without a note, `lost` one whose file is not in the vault. */
+export type NoteFront = {state:'read'; front:Readonly<Record<string,unknown>>} | {state:'none'|'unread'|'broken'|'gone'|'lost'};
+/** One property of one image: what the person saw there, and what it is to be. Absent is a note without it. `key` is the name as that note writes it. */
+export interface PropertyChange {id:string; key:string; before?:PropertyValue; after?:PropertyValue}
+/** What came of changes, by the ids of the images. */
+export interface PropertyChanged {done:string[];
+ /** The note said something else than the person saw, so it stays. */ moved:string[];
+ /** The note, or the lines of the property, cannot be changed for certain. */ cannot:string[];
+ /** Images it did not come to, because it was told to stop. */ stopped?:number}
+/** One property of many images. `addProperty` never writes over one that is there, and `changeProperty` only over a value that was seen. */
 export interface ManyProperties {
+ /** What the note of an image says, as Obsidian has read it. */
+ noteFront(imageId:string):NoteFront;
+ changeProperty(label:string,changes:readonly PropertyChange[],progress?:(done:number,total:number)=>void,stop?:()=>boolean):Promise<PropertyChanged>;
  planProperty(imageIds:Iterable<string>,key:string):PropertyPlan;
  addProperty(imageIds:readonly string[],key:string,value:PropertyValue,progress?:(done:number,total:number)=>void,stop?:()=>boolean):Promise<PropertyAdded>;
 }
@@ -121,6 +134,9 @@ export interface SavedExplorations {
  readonly explorations: ExplorationNotes;
  /** The explorations a person left without a save, in any tab. */
  readonly leftOnes: LeftExplorations;
+ /** Texts of Describe that are in no note yet, and the message that counts them. */
+ readonly drafts: Drafts;
+ tellDrafts(): void;
  /** Say what was left, with one button. Nothing is said while the plugin goes. */
  tellLeft(text:string,label:string,action:()=>unknown):void;
  /** Go back to one of them, in the graph tab that is open or in a new one. */

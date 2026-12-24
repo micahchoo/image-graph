@@ -1,7 +1,7 @@
 /** Enough of YAML for the notes in these tests: values as JSON or plain text, and lists of one level. What it does not know, it refuses. */
 export function parseYaml(text: string): Record<string, unknown> | null {
  const front: Record<string, unknown> = {}; let list: unknown[] | null = null, key = '';
- const read = (value: string): unknown => { const bare = value.match(/^"(?:[^"\\]|\\.)*"/)?.[0] ?? value.replace(/\s+#.*$/, '').trim(); try { return JSON.parse(bare); } catch { return bare.replace(/^'(.*)'$/, '$1'); } };
+ const read = (value: string): unknown => { const bare = value.match(/^"(?:[^"\\]|\\.)*"/)?.[0] ?? value.replace(/\s+#.*$/, '').trim(); try { return JSON.parse(bare); } catch { return /^'.*'$/.test(bare) ? bare.slice(1, -1).replace(/''/g, "'") : bare; } };
  if (/^\{|\t/m.test(text)) { if (text.trimEnd().endsWith('}')) return {flow: true}; throw new Error('bad'); }
  for (const line of text.split(/\r?\n/)) {
   if (!line.trim() || /^\s*#/.test(line)) continue;

@@ -8,7 +8,13 @@ import {isRecord, relationOf, RESERVED_KEYS, propertyMessage} from './properties
 import {isForeignRegion} from './annotations';
 import {renderPropertyBuilder} from './property-builder';
 import {EXPLORE_LIMIT, Exploration} from './exploration';
-import {readBlock, writeBlock, type SavedExploration} from './saved-exploration';
+import {fingerprint, readBlock, savedFind, writeBlock, type SavedExploration, type SavedFind} from './saved-exploration';
+import {FindPanel} from './find-panel';
+import {findNews} from './find-news';
+import {PropertyModal} from './property-modal';
+import {NO_QUESTION, asks, describe, fieldOffers, images as countImages, readQuestion, writeQuestion, type Question} from './question';
+import {isProperty} from './facts';
+import {gridSize, packRows, rowWidth} from './layout';
 import {listNames, type SavedNote, type WayBack} from './explorations';
 import {say, unsay} from './say';
 import {limitText, newsText, readKept, type Kept} from './exploration-session';
@@ -27,16 +33,6 @@ import {overlaps, rectBetween} from './geometry';
 import {type Draft, type Mode, type Pinch, dragBecomes, movedEnough, pinchFrom, pinchStep, pressIntent, regionFromDrag} from './gestures';
 
 export const VIEW_TYPE='image-graph-view';
-
-/** Obsidian's own fuzzy picker, so finding an image uses the keys every other search does. */
-class ImagePicker extends FuzzySuggestModal<ImageRecord>{
- constructor(app:App,private images:ImageRecord[],private label:(image:ImageRecord)=>string,private chosen:(image:ImageRecord)=>void){
-  super(app);this.setPlaceholder('Find an image by name or folder');
- }
- getItems(){return this.images;}
- getItemText(image:ImageRecord){return this.label(image);}
- onChooseItem(image:ImageRecord){this.chosen(image);}
-}
 
 /** The relations the vault uses, with how much each one joins, so the list is worth reading. */
 class RelationPicker extends FuzzySuggestModal<string>{
@@ -57,6 +53,8 @@ const clamp=(v:number,min:number,max:number)=>Math.max(min,Math.min(max,v));
 const FIT_MARGIN=100;
 /** The zoom and status strip along the bottom, which a fit lifts the picture clear of. */
 const FOOTER_BAND=35;
+/** How long the canvas waits with the answer to a question. */
+const FOUND_MS=160;
 /** Narrower than this and the pane is not laid out yet, whatever the observer says. */
 const MIN_VIEWPORT=200;
 const copy=(r:Rect):Rect=>({x:r.x,y:r.y,width:r.width,height:r.height});
@@ -157,7 +155,16 @@ export class ImageGraphView extends ItemView {
  private inView:Rect|null=null;
  /** The view an exploration was opened with. While nobody moves, that is what a save keeps: another size of the tab shows more, and each save would grow it. */
  private opened:{view:Rect;camera:Camera}|null=null;
- private keptState='';
+ private keptState:unknown[]=[''];
+ private finder!:FindPanel;
+ /** The images of the question, for the frame. The same object until the answer changes. */
+ private foundSet:ReadonlySet<string>|null=null;
+ private foundOf:readonly string[]|null=null;
+ private foundTimer:number|undefined;
+ /** The note the question on screen is saved in. */
+ private findNote:{path:string;base:string}|null=null;
+ /** What was saved or opened last. The panel compares its answer with this each time it shows one. */
+ private since:{find:SavedFind;more:string}|null=null;
  private saves:Promise<unknown>=Promise.resolve();
  /** Saves that are not finished. */
  private saving=0;
@@ -226,7 +233,7 @@ export class ImageGraphView extends ItemView {
    }
    menu.showAtPosition({x:rect.left,y:rect.bottom});
   });
-  button(bar,'Find',()=>this.findImage());
+  button(bar,'Find',()=>this.findImage()).setAttribute('aria-label','Find images by a word, a property, a tag or a relation');
   button(bar,'Saved',()=>this.pickExploration()).setAttribute('aria-label','Open a saved exploration');
   /* One group for the five tools. Rectangle, polygon and connect had no button at all, so
    * somebody who never pressed R and never right-clicked could not draw a region. The label
@@ -298,6 +305,12 @@ export class ImageGraphView extends ItemView {
   this.finishButton=this.drawingControls.createEl('button',{text:'Finish polygon'});this.registerDomEvent(this.finishButton,'click',()=>this.finishPolygon());
   this.undoPointButton=this.drawingControls.createEl('button',{text:'Undo point'});this.registerDomEvent(this.undoPointButton,'click',()=>{this.polygon?.points.pop();this.canvas.focus();this.schedule();});
   const cancel=this.drawingControls.createEl('button',{text:'Cancel'});this.registerDomEvent(cancel,'click',()=>this.setMode('select'));
+  this.finder=new FindPanel(body,{index:this.host.findIndex,touch:()=>this.win.matchMedia('(pointer: coarse)').matches,
+   thumbnail:(image,ready)=>this.host.thumbnail(image,ready,64),onScreen:id=>this.positions.has(id),exploring:()=>this.exploring,selected:id=>this.selected.has(id),damaged:()=>this.host.damagedFiles().length,note:()=>this.findNote?baseName(this.findNote.path):undefined,news:now=>this.findNews(now),
+   answered:()=>this.answered(),go:id=>{if(!this.reveal(id))say('That image is not in the graph any more.');},
+   toggle:id=>{const next=new Set(this.selected);if(!next.delete(id))next.add(id);this.setSelection(imageSelection([...next]));this.openInspectorIfOpen();this.schedule();},
+   select:ids=>this.selectFound(ids),explore:ids=>{this.finder.close();this.exploreImages(ids);},save:()=>this.saveFind(),menu:at=>this.findMenu(at),closed:()=>{this.canvas.focus();this.schedule();}});
+  this.register(()=>this.finder.destroy());
   this.pathText=body.createDiv({cls:'image-graph-path is-hidden'});
   this.inspector=body.createDiv({cls:'image-graph-inspector is-hidden'});
   this.registerDomEvent(this.canvas,'pointerdown',event=>this.pointerDown(event));
@@ -315,12 +328,12 @@ export class ImageGraphView extends ItemView {
   this.registerEvent(this.app.workspace.on('css-change',()=>{this.renderer.invalidate();this.schedule();}));
   const {vault}=this.app,touched=(file:{path:string})=>{if(file.path===this.note?.path)this.checkNoteSoon();};
   this.registerEvent(vault.on('create',touched));this.registerEvent(vault.on('modify',touched));this.registerEvent(vault.on('delete',touched));
-  this.registerEvent(vault.on('rename',(file,old)=>{if(!this.note)return;const path=renamed(this.note.path,old,file.path),last=this.exploration&&this.written.get(this.exploration);if(last)last.path=renamed(last.path,old,file.path);if(path!==this.note.path)this.note={...this.note,path};else if(file.path===path)this.checkNoteSoon();this.schedule();}));
+  this.registerEvent(vault.on('rename',(file,old)=>{if(this.findNote)this.findNote={...this.findNote,path:renamed(this.findNote.path,old,file.path)};this.finder.refresh();if(!this.note)return;const path=renamed(this.note.path,old,file.path),last=this.exploration&&this.written.get(this.exploration);if(last)last.path=renamed(last.path,old,file.path);if(path!==this.note.path)this.note={...this.note,path};else if(file.path===path)this.checkNoteSoon();this.schedule();}));
   this.unsubscribe=this.host.subscribe(()=>this.refresh());
   this.unsubscribeJobs=this.host.subscribeJobs(()=>this.schedule());
   this.refresh();
  }
- async onClose():Promise<void>{if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
+ async onClose():Promise<void>{if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
  private refresh(){
   if(!this.active)return;
   this.scene.refresh();this.hoverRead=null;
@@ -362,7 +375,7 @@ export class ImageGraphView extends ItemView {
    marquee:drag?.kind==='marquee'&&drag.marquee?{start:drag.start,last:drag.marquee.last}:null,
    draft:this.draft,
    zooming:Boolean(this.zoomCursor||this.pinch),
-   highlight:new Set(this.path().map(step=>step.edge.id)),
+   highlight:new Set(this.path().map(step=>step.edge.id)),found:this.foundSet,
   });
   this.stats={visible,drawMs:performance.now()-start,frameMs:this.lastDraw?start-this.lastDraw:0};this.lastDraw=start;
   const filter=this.exploration?.filter??'',steps=this.path();
@@ -376,10 +389,13 @@ export class ImageGraphView extends ItemView {
   this.syncModeButtons();
   this.canvas.dataset.over=this.drag?'':this.grip?'grip':this.hover?'target':'';
   if(ex&&this.canvas.clientWidth>=MIN_VIEWPORT)this.inView=this.opened?.camera===this.camera?this.opened.view:this.viewRect(this.canvas.clientWidth,this.canvas.clientHeight);
-  this.syncCard();this.keepState();
+  this.syncCard();this.keepState();this.syncFinder();
   this.syncStatus(visible,filter);this.announce();
   this.pathText.toggleClass('is-hidden',!ex);if(ex?.relation){this.pathText.setText(`${ex.renamedRelation?`Connections that were labelled “${ex.relation}”`:`Every connection labelled “${ex.relation}”`} · ${ex.graph.ids.length} image${ex.graph.ids.length===1?'':'s'}${ex.graph.capped?` · limit ${EXPLORE_LIMIT}`:''}. Choose another relation below, or Vault to leave.`);}else if(ex){const target=[...this.selected][0];this.pathText.setText(target&&!ex.isRoot(target)&&steps.length?`One shortest path · ${steps.length} hops\n`+steps.map(step=>{const e=step.edge,forward=e.source.imageId===step.from,from=forward?e.source:e.target,to=forward?e.target:e.source,arrow=e.direction==='both'?'↔':e.direction==='none'?'—':(e.direction==='forward')===forward?'→':'←';return `${this.scene.describe(from)} ${arrow} ${relation(e)} ${arrow} ${this.scene.describe(to)}`;}).join('\n'):ex.roots.length>1?`${ex.roots.length} starting images · select an image to trace its path from the nearest of them.`:'Starting image anchored · select an image to trace its path. Links can be traversed either way.');}
  }
+ /** The panel shows what is selected and which images are here, and it is not drawn again for each frame. */
+ private finderKey:unknown[]=[];
+ private syncFinder(){const key=[this.selection,this.positions,this.exploring,this.host.damagedFiles().length];if(key.every((value,n)=>value===this.finderKey[n]))return;this.finderKey=key;this.finder.refresh();}
  /** Every colour the canvas uses, read from the theme each frame. */
  private palette(){return themePalette(this.win.getComputedStyle(this.contentEl));}
  private syncModeBar(){
@@ -443,9 +459,93 @@ export class ImageGraphView extends ItemView {
  private zoomStep(factor:number){const r=this.canvas.getBoundingClientRect();this.zoomAt(factor,{x:r.left+r.width/2,y:r.top+r.height/2});}
  /** Find an image by name or folder, from anywhere. */
  findImage(){
-  const images=this.snapshot.images.filter(image=>!image.missing);
-  if(!images.length){say('This vault has no images yet.');return;}
-  new ImagePicker(this.app,images,image=>`${this.scene.caption(image.id)} — ${image.path}`,image=>this.reveal(image.id)).open();
+  if(!this.snapshot.images.some(image=>!image.missing)){say('This vault has no images yet.');return;}
+  this.finder.show();this.answered();
+ }
+ /** Everything the canvas does with the answer: the other images step back while the question stands. */
+ private answered(){
+  // What is asked after nothing is another question, so it does not go over the note of the first one.
+  if(this.finder.empty){this.findNote=null;this.since=null;}
+  const ids=this.finder.open&&this.finder.ready&&asks(this.finder.question)?this.finder.ids:null;
+  this.finder.el.parentElement?.toggleClass('is-finding',this.finder.open);
+  // Showing it draws the whole canvas again, which takes longer than the search. So it waits for a pause between two keys.
+  this.win.clearTimeout(this.foundTimer);
+  const show=()=>{if(ids!==this.foundOf){this.foundOf=ids;this.foundSet=ids&&new Set(ids);}this.schedule();};if(ids)this.foundTimer=this.win.setTimeout(show,FOUND_MS);else show();
+ }
+ /** The found images become the selection, and every tool for a selection then works on them. */
+ private selectFound(ids:readonly string[]){
+  if(!ids.length)return;
+  this.setSelection(imageSelection([...ids]));this.openInspectorIfOpen();this.zoomPreset('selection');this.canvas.focus();this.schedule();
+ }
+ private findMenu(at:{clientX:number;clientY:number}){
+  const {ids}=this.finder,menu=new Menu(),many=countImages(ids.length),item=(label:string,icon:string,action:()=>void)=>{menu.addItem(i=>i.setTitle(label).setIcon(icon).onClick(action));};
+  if(ids.length){
+   item(`Add a property to ${ids.length===1?'this image':`these ${many}`}…`,'list-plus',()=>this.addProperty(ids));
+   item(`Save ${ids.length===1?'this image':`these ${many}`} as editable Canvas`,'download',()=>this.run(()=>this.host.exportCanvas(this.rowsFrame(ids))));menu.addSeparator();
+  }
+  const {findNote}=this;
+  if(findNote){item('Save under another name…','bookmark-plus',()=>this.nameFind());item(`Open the note “${baseName(findNote.path)}”`,'file-text',()=>this.run(()=>this.app.workspace.openLinkText(findNote.path,'',true)));}
+  item('Open a saved question or exploration…','bookmark',()=>this.pickExploration());
+  item('Ask something else','eraser',()=>{this.finder.start(NO_QUESTION);this.finder.show();});
+  menu.showAtPosition({x:at.clientX,y:at.clientY});
+ }
+ /** Images from all over the vault, in rows. Their places in the grid would leave a canvas that is mostly empty. */
+ private rowsFrame(ids:readonly string[]):ViewFrame{
+  const cells=ids.flatMap(id=>{const image=this.scene.images.get(id);return image?[{id,...gridSize(image)}]:[];}),places=packRows(cells,rowWidth(cells.length)),positions:Record<string,Rect>={},held=new Set(ids);
+  for(const {id,width,height} of cells)positions[id]={...places.get(id)!,width,height};
+  return{imageIds:cells.map(cell=>cell.id),edgeIds:this.snapshot.edges.filter(e=>held.has(e.source.imageId)&&held.has(e.target.imageId)).map(e=>e.id),positions,camera:{x:0,y:0,scale:1},width:800,height:600};
+ }
+ /** The same for the images of a question and for any selection. */
+ addProperty(ids:readonly string[]){
+  const {facts}=this.host.findIndex,names=facts?fieldOffers(facts,NO_QUESTION).filter(field=>isProperty(field.field)&&field.field.startsWith('image')).map(field=>field.name):[];
+  new PropertyModal(this.app,ids.length,names,key=>this.host.planProperty(ids,key),async(add,key,value,progress,stop)=>{
+   const {added,had,cannot,stopped}=await this.host.addProperty(add,key,value,progress,stop),step=added?this.host.nextStep('undo'):null;
+   say([stopped?`Stopped. ${added?`${countImages(added)} got “${key}”, and ${countImages(stopped)} did not`:'No note was changed'}.`:`Added “${key}” to ${countImages(added)}.`,had?`${countImages(had)} got it in the meantime and ${had===1?'keeps its value':'keep their values'}.`:'',cannot.length?`Not changed, because the note cannot be read or found: ${listNames(cannot)}.`:''].filter(Boolean).join(' '),step?{label:'Undo',action:()=>this.host.undo(step.id)}:{});
+  },()=>{if(this.active)this.canvas.focus();}).open();
+ }
+
+ // ---- a saved question -------------------------------------------------------------------
+
+ private findSaved():SavedExploration{return savedFind(this.finder.question,this.finder.ids);}
+ private saveFind(){
+  const {findNote}=this;if(!this.finder.ready||!asks(this.finder.question))return;
+  if(!findNote){this.nameFind();return;}
+  const saved=this.findSaved();
+  // In turn, as for an exploration: a second press must find what the first one wrote.
+  const turn=this.saves.then(async()=>{
+   const held=this.findNote,note=held?.path===findNote.path?held:findNote;
+   const result=await this.saveOver(note,saved);if(!result)return;
+   if(this.findNote?.path===note.path)this.adoptFind(result,saved);
+   // Only the note itself can say whether there was something to save.
+   say(result.again?`The note of “${baseName(note.path)}” had been deleted. It is saved again.`:result.path===note.path&&!result.back?`“${baseName(note.path)}” is saved already.`:`Saved “${baseName(result.path)}”.`,this.wayBack('Put back the version before',result.back));
+  });
+  this.saves=turn.catch(()=>undefined);this.run(()=>turn);
+ }
+ private nameFind(){
+  if(this.asking)return;this.asking=true;
+  this.run(async()=>{
+   let name;try{name=await this.host.explorations.freeName(describe(this.finder.question).slice(0,60).trim());}catch(error){this.asking=false;throw error;}
+   new NameModal(this.app,'Save this question','Save',name,'It is a note. When you open it, the question is asked again, and you see which images are new.',async typed=>{
+    const saved=this.findSaved(),result=await this.host.explorations.create(typed,saved,this.findNote?.base);this.adoptFind(result,saved);say(`Saved “${baseName(result.path)}”. It is in the list “Saved”.`);
+   },()=>{this.asking=false;this.finder.show();}).open();
+  });
+ }
+ private adoptFind({path,base}:SavedNote,saved:SavedExploration){this.findNote={path,base};this.since=saved.find?{find:saved.find,more:''}:null;this.finder.refresh();this.schedule();}
+ private openFind(find:SavedFind,note:{path:string;base:string}|null,more=''){
+  this.findNote=note;this.since={find,more};this.finder.start(find.question);this.finder.show();
+ }
+ /** What is different since the save, for the question and the answer on screen. */
+ private findNews(now:{asked:Question;ids:readonly string[]}){
+  const news=this.since&&findNews(this.since.find,this.since.more,now,this.whole,marks=>this.snapshot.images.filter(image=>!image.missing&&marks.has(fingerprint(image.id))).map(image=>this.scene.caption(image.id)));
+  return news&&{text:news.text,...(news.fresh.length?{label:news.fresh.length===1?'Select the new one':'Select the new ones',action:()=>this.selectFound(news.fresh.filter(id=>this.positions.has(id)))}:{})};
+ }
+ /** What a tab keeps of the question, so that a restart asks it again. */
+ private keptFind():Record<string,unknown>|null{const {finder,findNote}=this;return finder&&(asks(finder.question)||finder.open)?{open:finder.open,question:writeQuestion(finder.question),...(findNote?{path:findNote.path,base:findNote.base,...(this.since?.more?{more:this.since.more}:{})}:{})}:null;}
+ private restoreFind(kept:unknown){
+  if(!isRecord(kept)||!Array.isArray(kept.question))return;
+  const {question}=readQuestion(kept.question.filter((line):line is string=>typeof line==='string')),{path,base,more}=kept;
+  if(typeof path==='string'&&typeof base==='string'){const {find}=readBlock(base).saved;this.findNote={path,base};this.since=find?{find,more:typeof more==='string'?more:''}:null;}
+  this.finder.start(question);if(kept.open===true)this.finder.show(false);
  }
  /** Bring one image into view from anywhere. An exploration that does not hold it is left
   * first, because the answer to "where is this" is never "it is not on screen". */
@@ -594,6 +694,7 @@ export class ImageGraphView extends ItemView {
    case'properties':return this.openInspector();
    case'save':return this.saveExploration();
    case'open':return this.pickExploration();
+   case'find':return this.findImage();
    case'home':return this.exploration?this.exitExploration():this.fit();
    case'zoom':return this.zoomPreset(command.to);
    case'finish':if(this.mode==='polygon')this.finishPolygon();return;
@@ -698,6 +799,7 @@ export class ImageGraphView extends ItemView {
    item('Open image','image',()=>this.run(()=>this.host.openImage(e.imageId)));
    item('Open companion note','file-text',()=>this.run(()=>this.host.openCompanion(e.imageId)));
    if(this.host.annotationAvailable())item('Annotate in Image Annotation','pen-tool',()=>this.run(()=>this.host.annotateInAnnotation(e.imageId)));
+   if(many)item(`Add a property to ${these}…`,'list-plus',()=>this.addProperty(ids));
    if(!ex&&!everything){section();item(`Return ${these} to the grid`,'layout-grid',()=>this.returnToGrid(ids));}
   }else if(hit){
    const name=relationOf(hit.edge.properties);
@@ -874,7 +976,13 @@ export class ImageGraphView extends ItemView {
   });};
  }
 
- focusImage(imageId:string){const r=this.positions.get(imageId)??this.scene.images.get(imageId);if(!r)return;this.setSelection(imageSelection([imageId]));this.camera=fitBox(r,{width:this.canvas.clientWidth,height:this.canvas.clientHeight},{padX:80,padY:100,minScale:.01,maxScale:1.8});this.schedule();}
+ focusImage(imageId:string){const r=this.positions.get(imageId)??this.scene.images.get(imageId);if(!r)return;this.setSelection(imageSelection([imageId]));const {left,top}=this.covered(),camera=fitBox(r,{width:this.canvas.clientWidth-left,height:this.canvas.clientHeight-top},{padX:80,padY:100,minScale:.01,maxScale:1.8});this.camera={...camera,x:camera.x+left,y:camera.y+top};this.schedule();}
+ /** What the find panel covers, at the left or on a phone at the top. */
+ private covered():{left:number;top:number}{
+  const {el,open}=this.finder,{clientWidth,clientHeight}=this.canvas;if(!open||clientWidth<MIN_VIEWPORT)return{left:0,top:0};
+  const width=el.offsetLeft+el.offsetWidth,height=el.offsetTop+el.offsetHeight;
+  return clientWidth-width>=MIN_VIEWPORT?{left:width,top:0}:clientHeight-height>=MIN_VIEWPORT?{left:0,top:height}:{left:0,top:0};
+ }
  revealExtracted(imageId:string,parentImageId:string){this.refresh();if(this.exploration){this.exploration.expand(parentImageId);this.rebuild(false);}this.focusImage(imageId);}
  /** Explore whatever is chosen. A connection is a thing a person pointed at, so it means the
   * two pictures it joins — `Explore every “…” connection` is the relation, and it says so. A
@@ -947,10 +1055,12 @@ export class ImageGraphView extends ItemView {
  /** Obsidian keeps this with its tabs, so a restart, an update and a reopened tab bring the exploration back, saved or not. */
  getState():Record<string,unknown>{
   const exploration=this.kept();
-  return{...super.getState(),...(exploration?{exploration}:{})};
+  const find=this.keptFind();
+  return{...super.getState(),...(exploration?{exploration}:{}),...(find?{find}:{})};
  }
  async setState(state:unknown,result:ViewStateResult):Promise<void>{
   await super.setState(state,result);
+  if(isRecord(state)&&this.finder&&!asks(this.finder.question)&&!this.finder.open)this.restoreFind(state.find);
   const kept=isRecord(state)?readKept(state.exploration):null;if(!kept)return;
   this.restoring=kept;const shows=this.shows;
   // Not awaited: Obsidian waits for this call before it shows the other tabs.
@@ -965,9 +1075,10 @@ export class ImageGraphView extends ItemView {
  /** Ask Obsidian to write the tabs when what this one would keep has changed. It waits for a pause by itself. */
  private keepState(){
   if(this.drag||this.pinch||this.restoring)return;
-  const ex=this.exploration,{x,y,scale}=this.camera,state=ex?[ex.arrangement(),ex.roots.join(),x,y,scale,this.selection.kind,[...this.selected].join(),this.note?.path].join():'';
-  if(state===this.keptState)return;
-  this.keptState=state;void this.app.workspace.requestSaveLayout();
+  // Everything that a tab keeps, or a stand-in for it. The base is a part: after a save only that can be different.
+  const ex=this.exploration,{x,y,scale}=this.camera,now=[...(ex?[ex.arrangement(),ex.roots.join(),x,y,scale,this.selection.kind,[...this.selected].join(),this.note?.path,this.note?.base,this.changed]:[]),'',...Object.values(this.keptFind()??{}).map(part=>Array.isArray(part)?part.join('\n'):part)];
+  if(now.length===this.keptState.length&&now.every((part,n)=>part===this.keptState[n]))return;
+  this.keptState=now;void this.app.workspace.requestSaveLayout();
  }
 
  /**
@@ -1044,13 +1155,15 @@ export class ImageGraphView extends ItemView {
   const note=await this.host.explorations.read(path);
   if(!this.active||shows!==this.shows)return;
   const more=note.closed?'The note stops in the middle, so a part can be missing.':note.unread?`${note.unread} ${note.unread===1?'line':'lines'} of the note cannot be used. ${note.unread===1?'It stays':'They stay'} there.`:'';
+  if(note.saved.find){this.openFind(note.saved.find,{path:note.path,base:note.base},more?`${more} So this can find too many images.`:'');return;}
   if(!this.show(note.saved,{path:note.path,base:note.base},'you saved it',more,!more))throw new Error(`${nothingOf(note.saved)} The note “${note.name}” is not changed.`);
   this.canvas.focus();
  }
  /** A block that somebody copied into another note. It has no name until it is saved. */
  async openBlock(source:string):Promise<void>{
   const shows=++this.shows;await this.host.whenRead();if(!this.active||shows!==this.shows)return;
-  const {saved,unread}=readBlock(source);if(!this.show(saved,null,'it was saved','',!unread.length))throw new Error(nothingOf(saved));
+  const {saved,unread}=readBlock(source);if(saved.find){this.openFind(saved.find,null,unread.length?`${unread.length===1?'1 line':`${unread.length} lines`} of the block cannot be used, so this can find too many images.`:'');return;}
+  if(!this.show(saved,null,'it was saved','',!unread.length))throw new Error(nothingOf(saved));
   this.canvas.focus();
  }
  /** What is saved is what was on screen at the press, also when the person leaves before the turn of this save comes. */
@@ -1063,18 +1176,24 @@ export class ImageGraphView extends ItemView {
  }
  private async saveNow(ex:Exploration,pressed:{path:string;base:string},saved:SavedExploration,clean:string){
   // The save before this one can have left a newer base, with the exploration on screen or after it left.
-  const note=this.exploration===ex&&this.note?this.note:this.written.get(ex)??pressed,{explorations}=this.host,name=baseName(note.path);
-  let result=await explorations.save(note.path,note.base,saved);
-  // Each question is about one version. When another one arrives while the person reads, that is another question.
-  for(let again=false;'other' in result;again=true){
-   const {other}=result,free=await explorations.freeName(name),choice=await new Promise<Choice>(answer=>{new DifferentModal(this.app,name,free,again,answer).open();});
-   if(!choice)return;
-   result=choice==='both'?await explorations.create(free,saved,note.base):await explorations.save(note.path,other,saved);
-  }
+  const note=this.exploration===ex&&this.note?this.note:this.written.get(ex)??pressed,name=baseName(note.path),result=await this.saveOver(note,saved);
+  if(!result)return;
   const before=ex.origin;this.adopt(ex,saved,clean,result);
   // A note that was cut short is whole now, so the offer to put it back is not true any more.
   unsay(result.path);
   say([result.again?`The note of “${name}” had been deleted. It is saved again.`:`Saved “${baseName(result.path)}”.`,this.savedWords(ex,saved,before)].filter(Boolean).join(' '),this.wayBack('Put back the version before',result.back));
+ }
+ /** Save over the version this tab knows. When the note has another one, a person decides. Null when they decide for nothing. */
+ private async saveOver(note:{path:string;base:string},saved:SavedExploration):Promise<SavedNote|null>{
+  const {explorations}=this.host,name=baseName(note.path);
+  let result=await explorations.save(note.path,note.base,saved);
+  // Each question is about one version. When another one arrives while the person reads, that is another question.
+  for(let again=false;'other' in result;again=true){
+   const {other}=result,free=await explorations.freeName(name),choice=await new Promise<Choice>(answer=>{new DifferentModal(this.app,name,free,again,answer).open();});
+   if(!choice)return null;
+   result=choice==='both'?await explorations.create(free,saved,note.base):await explorations.save(note.path,other,saved);
+  }
+  return result;
  }
  /** What a save does with images that are not on screen, when it is not what the last save did. */
  private savedWords(ex:Exploration,saved:SavedExploration,before:SavedExploration|null):string{
@@ -1161,13 +1280,14 @@ export class ImageGraphView extends ItemView {
   const anchor=this.exploration?.anchor??null;const root=!box&&anchor?this.positions.get(anchor):null;
   box=box??this.scene.bounds(this.positions.keys());
   if(!box)return;
-  const viewport={width:this.canvas.clientWidth||800,height:this.canvas.clientHeight||600};
+  const {left,top}=this.covered(),viewport={width:(this.canvas.clientWidth||800)-left,height:(this.canvas.clientHeight||600)-top};
   // An anchored neighbourhood keeps its starting picture in the middle, so the camera has to
   // reach as far past it as the furthest image on the other side does.
   const centred=root?boxAround({x:root.x+root.width/2,y:root.y+root.height/2},box):box;
   this.camera=fitBox(centred,viewport,{padX:root?100:80,padY:root?160:150,margin:FIT_MARGIN,bottomInset:FOOTER_BAND,maxScale:MAX_FIT_SCALE});
+  this.camera={...this.camera,x:this.camera.x+left,y:this.camera.y+top};
   this.schedule();
  }
  frame(scope:'current'|'selected'|'whole'='current'):ViewFrame{const imageIds=scope==='whole'?this.snapshot.images.map(i=>i.id):scope==='selected'?[...this.selected]:[...this.scene.shownIds()],ids=new Set(imageIds),positions:Record<string,Rect>={};for(const imageId of imageIds){const r=scope==='whole'?this.scene.wholeLayout.get(imageId):this.positions.get(imageId);if(r)positions[imageId]=copy(r);}const edgeIds=(scope==='whole'?this.snapshot.edges:this.scene.shownEdges()).filter(e=>ids.has(e.source.imageId)&&ids.has(e.target.imageId)).map(e=>e.id);return{imageIds,edgeIds,positions,camera:{...this.camera},width:this.canvas.clientWidth,height:this.canvas.clientHeight};}
- debugState(){return{camera:{...this.camera},selection:this.selection.kind,selected:[...this.selected],selectedRegion:this.selectedRegion,selectedEdge:this.selectedEdge,mode:this.mode,draft:this.draft?.kind??null,pending:this.pending,imageCount:this.scene.images.size,stats:{...this.stats},exploration:this.exploration?{roots:[...this.exploration.roots],relation:this.exploration.relation,depth:this.exploration.depth,ids:this.exploration.graph.ids,pinned:[...this.exploration.pinned],capped:this.exploration.graph.capped}:null,frame:this.frame()};}
+ debugState(){return{found:this.foundSet?this.foundSet.size:null,camera:{...this.camera},selection:this.selection.kind,selected:[...this.selected],selectedRegion:this.selectedRegion,selectedEdge:this.selectedEdge,mode:this.mode,draft:this.draft?.kind??null,pending:this.pending,imageCount:this.scene.images.size,stats:{...this.stats},exploration:this.exploration?{roots:[...this.exploration.roots],relation:this.exploration.relation,depth:this.exploration.depth,ids:this.exploration.graph.ids,pinned:[...this.exploration.pinned],capped:this.exploration.graph.capped}:null,frame:this.frame()};}
 }

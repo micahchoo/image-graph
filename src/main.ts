@@ -32,16 +32,20 @@ class NotePicker extends FuzzySuggestModal<TFile>{
 import {exploreSize} from './layout';
 import {mirrorInExplorer} from './explorer';
 import {ExplorationNotes,listNames} from './explorations';
+import {FindIndex} from './find-index';
+import type {NoteFacts} from './facts';
 import {findBlock} from './saved-exploration';
 import {LeftExplorations,SleepingTabs,type Kept} from './exploration-session';
 import {isCatalogImage, stableId} from './catalog';
 import {extractionPath, findExtractionPosition, regionCrop} from './extraction';
 import {detached} from './dom';
-import {type GraphHost, type ImageRecord, type RegionRecord, type EdgeRecord, type Properties, type ViewFrame} from './types';
+import {type GraphHost, type ImageRecord, type RegionRecord, type EdgeRecord, type Properties, type PropertyValue, type ViewFrame} from './types';
 
 /** One answer to what is an image: the catalog's. A TIFF the catalog held was refused here until 2026-09-21. */
 const isImage=isCatalogImage;
 const extractionEdgeId=(imageId:string,regionId:string)=>`derived-${imageId}-${regionId}`;
+/** How long changed notes wait for each other. */
+const NOTES_MS=500;
 const errorMessage=(error:unknown)=>error instanceof Error?error.message:String(error);
 const letters=(n:number)=>`${n.toLocaleString()} character${n===1?'':'s'}`;
 
@@ -54,6 +58,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  jobs!:Jobs;
  explorations!:ExplorationNotes;
  leftOnes!:LeftExplorations;
+ findIndex!:FindIndex;
  /** The newest one that was left. */
  get left():Kept|null{return this.leftOnes.list[0]??null;}
  private listeners=new Set<()=>void>();
@@ -63,6 +68,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  /** Images whose notes were left alone, and named already. */
  private readonly toldLeft=new Set<string>();
  private refreshTimer:number|undefined;
+ private notesTimer:number|undefined;
  /** When the oldest change waiting to be read was noticed. */
  private waitingSince:number|undefined;
  private reloadData=false;
@@ -96,6 +102,10 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   const guard=new DeviceList(this.app,'writing',this.window.indexedDB);this.explorations=new ExplorationNotes(this.app,guard,Date.now,()=>this.run(()=>this.offerCutNotes()));this.register(()=>guard.close());
   // On this device and not in a file: it is where a person was, and a sync must not carry it to another desk.
   const left=new DeviceList(this.app,'left',this.window.indexedDB);this.leftOnes=new LeftExplorations(left);this.register(()=>left.close());
+  this.findIndex=new FindIndex({getSnapshot:()=>this.getSnapshot(),note:image=>this.noteFacts(image),file:path=>{const file=this.app.vault.getAbstractFileByPath(path);return file instanceof TFile?file.stat:null;},
+   // Obsidian has no public word for this. When it stops telling the number, the panel only says less.
+   reading:()=>Number((this.app.metadataCache as {inProgressTaskCount?:unknown}).inProgressTaskCount)>0},
+   {now:()=>this.window.performance.now(),later:(work,ms)=>this.window.setTimeout(work,ms),cancel:timer=>this.window.clearTimeout(timer as number|undefined)});
   this.thumbnails=new ThumbnailCache(this.app,this.app.workspace.containerEl.ownerDocument);
   /* Progress is not a change to the graph. Sending it down the data channel ran a full
    * refresh for every percent, inside draw(), once per visible image — the view redrew,
@@ -106,6 +116,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   // Not awaited: the graph opens whether or not the undo history does.
   void this.store.openHistory();
   await this.store.load();
+  // Switched off, or updated, while a large graph was read. A view registered now would stand in the way of the next one.
+  if(!this.alive){this.stopCaches();return;}
   // Built after the store is loaded: it reports sizes as soon as it has read them, and a
   // mutation before load() is a refusal.
   this.sizes=new SizeIndex(this.app,this.app.workspace.containerEl.ownerDocument,sizes=>this.run(()=>this.store.applyPixelSizes(sizes)),this.jobs);
@@ -114,7 +126,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   /* On an app start Obsidian loads plugins before it has listed the vault, so the load above
    * found no files and every repair after it had nothing to do. The graph is read when the list
    * is whole. A plugin switched on or updated later finds the list ready. */
-  if(this.app.workspace.layoutReady){await this.syncAnnotations();await this.reconcile('started');this.ready();}
+  if(this.app.workspace.layoutReady){await this.syncAnnotations();await this.reconcile('started');this.ready();if(!this.alive){this.stopCaches();return;}}
   else this.app.workspace.onLayoutReady(()=>this.run(async()=>{try{if(this.alive)await this.readAgain('started');}finally{this.ready();}}));
   this.registerView(VIEW_TYPE,leaf=>new ImageGraphView(leaf,this));
   /* A neighbourhood inside a note. The block is the owner's text: it is read, never written
@@ -127,6 +139,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
     thumbnail:(image:ImageRecord,ready:()=>void,pixels?:number)=>this.thumbnail(image,ready,pixels),
     reveal:(path:string)=>this.revealPath(path),
     exploreRelation:async(relation:string)=>{(await this.openGraph()).exploreRelation(relation);},
+    findIndex:this.findIndex,
     openSaved:async(source:string)=>this.run(()=>this.openSaved(source,context.sourcePath)),
    };
    const embed=renderEmbed(element,source,host,element.ownerDocument);
@@ -137,7 +150,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.addCommand({id:'open',name:'Open workspace',callback:()=>this.run(()=>this.openGraph())});
   this.addCommand({id:'explore-active-image',name:'Explore the active image',checkCallback:(checking)=>{const file=this.app.workspace.getActiveFile();if(!file||!isImage(file.path))return false;if(!checking)this.run(async()=>{const view=await this.openGraph();const image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.exploreImage(image.id);});return true;}});
   this.addCommand({id:'create-example-connections',name:'Create example connections between twelve images',callback:()=>this.run(()=>this.seedDemo())});
-  this.addCommand({id:'find-image',name:'Find an image in the graph',callback:()=>this.run(async()=>(await this.openGraph()).findImage())});
+  this.addCommand({id:'find-image',name:'Find images by word, property, tag or relation',callback:()=>this.run(async()=>(await this.openGraph()).findImage())});
   this.addCommand({id:'explore-relation',name:'Explore every connection of one relation',callback:()=>this.run(async()=>(await this.openGraph()).exploreRelationPicker())});
   this.addCommand({id:'open-exploration',name:'Open a saved exploration',callback:()=>this.run(async()=>(await this.openGraph()).pickExploration())});
   this.addCommand({id:'save-exploration',name:'Save this exploration',checkCallback:(checking)=>{const view=this.app.workspace.getActiveViewOfType(ImageGraphView);if(!view?.exploring)return false;if(!checking)view.saveExploration();return true;}});
@@ -157,6 +170,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    menu.addItem(item=>item.setTitle('Find in image graph').setIcon('search').onClick(()=>this.run(()=>this.revealPath(file.path))));
    menu.addItem(item=>item.setTitle('Explore image connections').setIcon('compass').onClick(()=>this.run(async()=>{const view=await this.openGraph();const image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.exploreImage(image.id);})));
   }));
+  // A value in a note is known here when Obsidian has read the note, which is after the note was written.
+  this.registerEvent(this.app.metadataCache.on('changed',(file,_text,cache)=>{if(cache.frontmatter?.image_graph_id!==undefined||this.isNote(file.path))this.findIndex.changed();}));
+  this.registerEvent(this.app.metadataCache.on('resolved',()=>this.findIndex.settled()));
   this.registerEvent(this.app.vault.on('create',file=>this.scheduleRefresh(file)));
   this.registerEvent(this.app.vault.on('delete',file=>this.scheduleRefresh(file)));
   this.registerEvent(this.app.vault.on('modify',file=>{if(isImage(file.path)){this.thumbnails.invalidate(file.path);this.overviewCache.invalidate(file.path);}this.scheduleRefresh(file);}));
@@ -165,9 +181,10 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.registerEvent(this.app.workspace.on('layout-change',look));this.app.workspace.onLayoutReady(look);
   // A start is the first moment to say that the last one ended in the middle of a write.
   this.run(async()=>{await this.started;await this.offerCutNotes();});
-  this.register(()=>{this.alive=false;unsay();this.question?.close();for(const timer of [this.refreshTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.thumbnails.dispose();this.overviewCache.dispose();this.sizes?.dispose();this.jobs?.dispose();this.listeners.clear();});
+  this.register(()=>{this.alive=false;unsay();this.question?.close();for(const timer of [this.refreshTimer,this.notesTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.stopCaches();this.listeners.clear();});
  }
- onunload(){void this.store?.closeHistory().catch(error=>console.error('Image Graph save:',error));}
+ private stopCaches(){this.thumbnails.dispose();this.overviewCache.dispose();this.sizes?.dispose();this.jobs?.dispose();}
+ onunload(){this.alive=false;void this.store?.closeHistory().catch(error=>console.error('Image Graph save:',error));}
  private scheduleRefresh(file:TAbstractFile){
   // Until then these are the vault being listed, one event for each file it already had.
   if(!this.app.workspace.layoutReady)return;
@@ -175,10 +192,19 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   if(file.path.startsWith(`${DATA_ROOT}/`))this.reloadData=true;
   else if(file.path===ANNOTATION_INDEX)this.reloadAnnotations=true;
   else if(isImage(file.path)&&!file.path.startsWith(`${EXPORTS_ROOT}/`))this.refreshImages=true;
-  else if(file.path.startsWith(`${NOTES_ROOT}/`)||file.path.startsWith(`${OLD_NOTES_ROOT}/`)){this.changed();return;}
+  else if(this.isNote(file.path)){this.notesSoon();return;}
   else return;
   this.refreshSoon();
  }
+ /** A person can keep the note of an image anywhere, and one that is broken or deleted does not say whose it is. */
+ private isNote(path:string):boolean{
+  if(path.startsWith(`${NOTES_ROOT}/`)||path.startsWith(`${OLD_NOTES_ROOT}/`))return true;
+  const {images}=this.getSnapshot();if(this.notePaths.of!==images)this.notePaths={of:images,paths:new Set(images.flatMap(image=>image.metadataPath??[]))};
+  return this.notePaths.paths.has(path);
+ }
+ private notePaths:{of:unknown;paths:ReadonlySet<string>}={of:null,paths:new Set()};
+ /** One property for a thousand images is a thousand of these. Each telling draws the whole graph again, so they share one. */
+ private notesSoon(){if(this.notesTimer===undefined)this.notesTimer=this.window.setTimeout(()=>{this.notesTimer=undefined;this.changed();},NOTES_MS);}
  private refreshSoon(){
   // A sync that writes file after file must not put the reading off for as long as it runs.
   const now=this.window.performance.now();this.waitingSince??=now;
@@ -258,8 +284,14 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   }catch(error){const message=errorMessage(error);if(message!==this.annotationWarning){this.annotationWarning=message;say(`Image Graph: ${message}`,{ms:8000});}}
  }
  private run(action:()=>Promise<unknown>){void action().catch(error=>say(`Image Graph: ${errorMessage(error)}`,{ms:8000}));}
- private changed(){if(this.alive){const images=this.getSnapshot().images;this.overviewCache?.sync(images);this.sizes?.sync(images);for(const listener of this.listeners)listener();}}
+ private changed(){if(this.alive){const images=this.getSnapshot().images;this.overviewCache?.sync(images);this.sizes?.sync(images);this.findIndex.changed();for(const listener of this.listeners)listener();}}
  getSnapshot(){return this.store.getSnapshot();}
+ private noteFacts(image:ImageRecord):NoteFacts{
+  const note=this.store.noteOf(image);if(note.state!=='read')return{state:note.state};
+  return{state:'read',properties:note.front,tags:(this.app.metadataCache.getFileCache(note.file)?.tags??[]).map(({tag})=>tag)};
+ }
+ planProperty(ids:Iterable<string>,key:string){return this.store.planProperty(ids,key);}
+ addProperty(ids:readonly string[],key:string,value:PropertyValue,progress?:(done:number,total:number)=>void,stop:()=>boolean=()=>false){return this.store.addProperty(ids,key,value,progress,()=>!this.alive||stop());}
  subscribe(callback:()=>void){this.listeners.add(callback);return()=>{this.listeners.delete(callback);};}
  subscribeJobs(callback:()=>void){this.jobListeners.add(callback);return()=>{this.jobListeners.delete(callback);};}
  private notifyJobs(){if(this.jobTimer!==undefined||!this.alive)return;this.jobTimer=this.window.setTimeout(()=>{this.jobTimer=undefined;if(this.alive)for(const listener of this.jobListeners)listener();},120);}
@@ -297,8 +329,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    }
   }finally{this.sizes?.republish();}// It reads the store again, and that forgets the widths.
   if(!pressed){say(`Nothing to ${direction}.`);return;}
-  const {step}=pressed;
-  say(`${direction==='undo'?'Undid':'Redid'}: ${step.label} (${step.what})${step.when==='just now'?'':direction==='undo'?`, made ${step.when}`:`, undone ${step.when}`}.`);
+  const {step,left}=pressed,one=left.length===1;
+  say(`${direction==='undo'?'Undid':'Redid'}: ${step.label} (${step.what})${step.when==='just now'?'':direction==='undo'?`, made ${step.when}`:`, undone ${step.when}`}.${left.length?` ${left.length.toLocaleString()} ${one?'note was':'notes were'} left alone, because ${one?'it':'they'} changed since then or ${one?'is':'are'} not there any more: ${listNames(left)}.`:''}`,left.length?{ms:15000}:{});
  }
  async saveRegion(region:RegionRecord){await this.store.upsertRegion(region);}
  async deleteRegion(id:string){await this.store.removeRegion(id);}

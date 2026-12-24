@@ -19,7 +19,7 @@ const PATIENCE_MS = 3000;
  * write it seconds later, after a phone has closed the app. A row here is with the system before
  * the save it belongs to has ended.
  *
- * `steps` has one row for each step, written once. `marks` has its state, a few bytes that change.
+ * `steps` has one row for each step. `marks` has its state, a few bytes that change.
  */
 export class DeviceShelf implements Shelf {
  private db: Promise<IDBDatabase> | undefined;
@@ -45,6 +45,9 @@ export class DeviceShelf implements Shelf {
  }
  async add(step: Step): Promise<void> {
   await this.write(work => { work.objectStore(STEPS).add({id: step.id, label: step.label, at: step.at, text: step.text}); });
+ }
+ async cut(step: Step): Promise<void> {
+  await this.write(work => { work.objectStore(STEPS).put({id: step.id, label: step.label, at: step.at, text: step.text}); });
  }
  async mark(step: Step): Promise<void> {
   const {id, state, moved, when} = step;

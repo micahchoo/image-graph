@@ -1,3 +1,43 @@
+# 0.7.0
+
+Find images by property, tag or relation, and use all of them at once.
+
+- Press `F`, or select **Find** in the toolbar, and type a word. The search reads names, folders, tags, and the properties of images, regions and connections. Before, it read only file names and folders.
+- You do not need a query language. The list offers the properties and values that your images have, with the number of images for each. Select one, and it becomes a condition. You can also type a property with its value, such as “artist Turner”, or a whole sentence, such as “Turner before 1910, no region”. The list then offers it as its conditions, and you see them before you choose.
+- The found images stay bright in the graph and the others become faint. **Select** makes them the selection, so every tool for a selection works on them. **Explore** opens them as an exploration of at most 150 images. The ⋯ menu saves them as an editable Canvas.
+- When nothing is found, the panel says which part of the question finds nothing. It offers similar words, or the question without one of its parts.
+- **Save…** keeps the question as a note in the list of saved explorations. When you open it, the question is asked again. The panel says how many images are new and which images do not fit now, and it can select the new ones.
+- **Add a property to these images…** gives one property to all of them. It first says how many images get the property, how many need a new note, and how many keep the value that they have. **Cancel** stops the work before the next note and says how many images got the property. One undo takes the property out again, also after a restart. If a note cannot be read when its turn comes, it is not changed, and the message says so. If you changed the property in a note since then, or wrote a remark on its line, the undo leaves that note as it is. The message says how many such notes there are and names two of them. If Obsidian stops in the middle, the undo and the redo are only about the notes that got the property.
+- While a saved question is open, the button names its note, such as **Save to “Turner”**. When you remove every condition and word, the panel lets go of the note, and the next save asks for a name.
+- The answer follows your notes while they change. While Obsidian is still reading changed notes, the panel says that the answer can change. The question stays in its tab after a restart.
+- Keyboard and touch both work: arrow keys move through the list, `Enter` selects, `Shift` + `Enter` adds an image to the selection, and `Escape` clears and then closes.
+
+How values are compared:
+
+- Capitals make no difference. When you type, Latin and Greek accents and Arabic vowel marks make no difference, so “durer” finds Dürer. A condition with “is” does see accents.
+- A link is found by the name of its note and by the text that it shows. Each item of a list counts as a value.
+- “Before” and “after” work on numbers, years and dates, in the digits of any script. A value such as “c. 1905” is not a number, so no limit finds it. The panel says how many such values there are.
+- “Is not” also finds images without the property. The panel says how many.
+- Conditions on regions are about one and the same region. Conditions on connections are about one and the same connection, and the images at both ends are found.
+
+Limits:
+
+- “Turner before 1910” is taken as “year is before 1910” when a property holds mostly years or dates. The list also shows the other number properties that the limit can be about, when you type the limit alone.
+- When you open a saved question just after a note changed, the panel can need some seconds until it names the new image.
+- The name of a new property for many images can have at most 200 letters. A number that would lose digits is refused. Choose the type **Text** to keep it.
+- A note whose properties hold only a comment, and no property, is counted as a note that cannot be read. It is not changed.
+- An undo that brings a connection back puts its link at the end of the links in the note, not at its old place. No link is lost. 0.6.1 does the same.
+- A note that undo leaves empty stays in the vault, because undo does not delete files.
+- For more than 2,000 found images, a saved question keeps only their number. It cannot say which ones are new.
+- 0.6.0 and 0.6.1 cannot open a saved question. They say that nothing the exploration starts from is in the graph, and they do not change the note. They also cannot undo a property that 0.7.0 gave to many images.
+- With 6,000 images and 20,000 connections, a key showed its result in about 10 milliseconds (median), about the same as the search by name of 0.6.0. On a busy computer it took up to 39 milliseconds, and 129 at worst. To add a property to 450 images took 2 to 13 seconds, and the undo took 1 to 3 seconds.
+
+Also corrected: when two images have the same name and a different file type, for example `boat.png` and `boat.jpg`, the panel could show the properties of the note of the other image.
+
+Also corrected: when the plugin was switched off and on while it still read a large graph, the graph could not open until Obsidian restarted. Now it opens, or it opens after you switch the plugin off and on once more.
+
+Your data files have the same form as before. Tested in a desktop vault and in phone emulation. The names that a screen reader gets were checked, but no screen reader was used. A real sync between two devices was not tested; the changes of a second device were copied into the vault file by file.
+
 # 0.6.1
 
 A repair. The plugin no longer rewrites the properties of your notes.

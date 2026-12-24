@@ -1,13 +1,22 @@
-import type {EdgeRecord, ImageRecord, RegionRecord} from './types';
+import type {EdgeRecord, ImageRecord, PropertyValue, RegionRecord} from './types';
 import {isRecord} from './properties';
 import {validateRecord} from './shards';
 
-export type RecordKind = 'images' | 'regions' | 'edges';
+/** `notes` is one property in the note of one image. The value is in the note and nowhere else. */
+export type RecordKind = 'images' | 'regions' | 'edges' | 'notes';
 export type StoredRecord = ImageRecord | RegionRecord | EdgeRecord;
+export interface NoteProperty {id: string; key: string; value: PropertyValue;
+ /** Where the note was. The image says where it is now. */
+ path: string;
+ /** The note had no properties before this one. */
+ fresh?: true}
+/** Image ids have no spaces. */
+export const noteId = (imageId: string, key: string): string => `${imageId} ${key}`;
+export const partsOfNoteId = (id: string): {imageId: string; key: string} => ({imageId: id.slice(0, id.indexOf(' ')), key: id.slice(id.indexOf(' ') + 1)});
 export type Direction = 'undo' | 'redo';
 /** Where a person put an image. The rest of an image record is derived, or follows its file. */
 export interface Place {x: number; y: number; pinned?: true}
-export type Side = StoredRecord | Place;
+export type Side = StoredRecord | Place | NoteProperty;
 /**
  * One record as it was and as it became. Absent on either side means it did not exist then.
  * An image that exists on both sides is only its place: a step holds what the person changed, so
@@ -33,7 +42,7 @@ export interface Step {
  /** The time of that. */
  when: number;
  /** The entries as text, which is what is stored, counted, and read only when it is needed. */
- readonly text: string;
+ text: string;
 }
 /** A step as a shelf gives it back. `text` is absent when this version cannot tell what the row says. */
 export type ShelvedStep = Omit<Step, 'text'> & {text?: string};
@@ -44,6 +53,8 @@ export interface Shelf {
  read(known: ReadonlySet<number>): Promise<ShelvedStep[]>;
  add(step: Step): Promise<void>;
  mark(step: Step): Promise<void>;
+ /** Keep the step with the text it has now. */
+ cut(step: Step): Promise<void>;
  drop(ids: readonly number[]): Promise<void>;
  close(): void;
 }
@@ -126,6 +137,11 @@ export class History {
   this.keep(shelf => shelf.add(step));
   return step;
  }
+ /** A step that touches less than it was to: only what was done can be taken back. With nothing left there was no step. */
+ cut(step: Step, entries: readonly Entry[]): void {
+  if (!entries.length) { this.remove([step]); return; }
+  step.text = JSON.stringify(entries); this.keep(shelf => shelf.cut(step));
+ }
  /** The records are written. A new change ends the redo branch, as in every editor. */
  async finish(step: Step, look: Look): Promise<void> {
   const redo = this.list('redo', look).filter(item => item !== step);
@@ -141,16 +157,26 @@ export class History {
  /**
   * Decide what an earlier session left unfinished, before the graph changes again and the records
   * can no longer say it. `sure` is whether every record of a step could be read.
+  *
+  * Of a property for many notes, only the notes that got it stay in the step. Each note stands alone,
+  * so the rest was never done, and a redo must not do it. `unsure` is a note that does not say.
   */
- settle(look: Look, sure: (step: Step) => boolean): void {
+ settle(look: Look, sure: (step: Step) => boolean, unsure: (id: string) => boolean = () => false): void {
   for (const step of this.steps.filter(interrupted)) {
    if (!sure(step)) continue;
-   const side = standing(step, look);
-   if (side === null) this.remove([step]);
+   const side = standing(step, look), entries = entriesOf(step);
+   if (side === 'undo' && step.state === 'writing' && entries?.every(entry => entry.kind === 'notes')) {
+    const did = entries.filter(entry => unsure(entry.id) || !same('notes', entry.before, look('notes', entry.id)));
+    if (did.length < entries.length) this.cut(step, did);
+    this.restore(step, {state: 'done', moved: step.moved, when: step.when});
+   } else if (side === null) this.remove([step]);
    else if (side === 'redo') this.restore(step, {state: 'undone', moved: step.moved, when: step.when});
-   else if (entriesOf(step)?.every(entry => same(entry.kind, entry.after, look(entry.kind, entry.id)))) this.restore(step, {state: 'done', moved: step.moved, when: step.when});
+   else if (entries?.every(entry => same(entry.kind, entry.after, look(entry.kind, entry.id)))) this.restore(step, {state: 'done', moved: step.moved, when: step.when});
   }
  }
+
+ /** Steps whose records have to say how far they came. */
+ unfinished(): readonly Step[] { return this.steps.filter(interrupted); }
 
  /** Steps that can be undone, or done again, the next one first. `look` answers with the record as it is now. */
  list(direction: Direction, look: Look): Step[] {
@@ -225,7 +251,7 @@ export interface StepView {
  refused?: string;
 }
 
-export type Look = (kind: RecordKind, id: string) => StoredRecord | undefined;
+export type Look = (kind: RecordKind, id: string) => StoredRecord | NoteProperty | undefined;
 
 /**
  * Which way a step can go. For one that was interrupted the records decide: none of them changed
@@ -249,7 +275,7 @@ export function ordered(entries: readonly Entry[], direction: Direction): Entry[
 
 /** The record a side stands for. A place is put on the record as it is now. */
 export function become(side: Side | undefined, now: StoredRecord | undefined): StoredRecord | undefined {
- if (!side || 'id' in side) return side;
+ if (!side || 'id' in side) return side as StoredRecord | undefined;
  if (!now) return undefined;
  const next = {...now as ImageRecord, x: side.x, y: side.y};
  if (side.pinned) next.pinned = true; else delete next.pinned;
@@ -267,6 +293,7 @@ const placeOf = (image: Place | ImageRecord): Place => ({x: image.x, y: image.y,
  */
 export function same(kind: RecordKind, known: Side | undefined, now: Side | undefined): boolean {
  if (!known || !now) return !known && !now;
+ if (kind === 'notes') return canonical((known as NoteProperty).value) === canonical((now as NoteProperty).value);
  if (kind !== 'images') return canonical(known) === canonical(now);
  const a = placeOf(known as Place), b = placeOf(now as Place);
  return !a.pinned && !b.pinned || a.pinned === b.pinned && a.x === b.x && a.y === b.y;
@@ -282,11 +309,12 @@ export function entriesOf(step: Pick<Step, 'text'>): Entry[] | undefined {
  return Array.isArray(value) && value.length && value.every(isEntry) ? value : undefined;
 }
 function isEntry(value: unknown): value is Entry {
- if (!isRecord(value) || typeof value.id !== 'string' || !['images', 'regions', 'edges'].includes(value.kind as string)) return false;
+ if (!isRecord(value) || typeof value.id !== 'string' || !['images', 'regions', 'edges', 'notes'].includes(value.kind as string)) return false;
  const {id, before, after} = value, kind = value.kind as RecordKind;
  const whole = (side: unknown) => {
   if (side === undefined) return true;
   if (!isRecord(side)) return false;
+  if (kind === 'notes') return side.id === id && typeof side.key === 'string' && typeof side.path === 'string' && side.value !== undefined && id === noteId(partsOfNoteId(id).imageId, side.key);
   if (kind === 'images' && side.id === undefined) return typeof side.x === 'number' && typeof side.y === 'number';
   try { validateRecord(kind, side); } catch { return false; }
   return side.id === id && (kind === 'images' || isRecord(side.properties));

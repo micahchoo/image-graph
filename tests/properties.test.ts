@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {PropertyError, RESERVED_KEYS, parseProperties, parsePropertyValue, propertyMessage, relationOf} from '../src/properties';
+import {PropertyError, RESERVED_KEYS, parseProperties, parsePropertyValue, propertyMessage, readNumber, relationOf} from '../src/properties';
 import {parseRegionShape, regionHandles, resizeRegion, type HandleId} from '../src/region-shape';
 import type {RegionShape} from '../src/types';
 
@@ -100,4 +100,10 @@ describe('region handles', () => {
   expect(move(polygon,2,1.4,-.3)).toEqual({type:'polygon',points:[{x:0,y:0},{x:1,y:0},{x:1,y:0}]});
   expect(move(polygon,0,.25,.25)).toEqual({type:'polygon',points:[{x:.25,y:.25},{x:1,y:0},{x:.5,y:1}]});
  });
+});
+
+describe('a number that a person typed', () => {
+ it.each([['1905', 1905], ['-0.50', -.5], ['+7', 7], ['.5', .5], ['1e3', 1000], ['0.000', 0], ['1.5E-7', 1.5e-7], ['9007199254740991', 9007199254740991], ['100000000000000000000000', 1e23]])('is kept: %s', (text, value) => { expect(readNumber(text)).toBe(value); });
+ it.each(['12345678901234567890', '0.1234567890123456789', '9007199254740993', '1e-400'])('is refused when it would change: %s', text => { expect(() => readNumber(text)).toThrow('Choose the type Text'); });
+ it.each(['', 'abc', '0x1F', '1,5', '1e999'])('is refused when it is none: %s', text => { expect(() => readNumber(text)).toThrow('is not a number'); });
 });

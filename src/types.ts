@@ -4,6 +4,7 @@ import type {DamageReport, RepairResult} from './damage';
 import type {StepView} from './history';
 import type {ExplorationNotes} from './explorations';
 import type {Kept, LeftExplorations} from './exploration-session';
+import type {FindIndex} from './find-index';
 
 /** Everything a companion note's frontmatter can hold. `properties.ts` is the only parser. */
 export type PropertyValue = string | number | boolean | null | PropertyValue[] | {[key: string]: PropertyValue};
@@ -62,6 +63,17 @@ export interface GraphEdits {
  nextStep(direction:'undo'|'redo'):StepView|null;
 }
 
+/** What adding one property would do. `add` are the images that would get it, `noNote` how many of those get a note for it. */
+export interface PropertyPlan {add: string[]; has: number; noNote: number;
+ /** Notes that cannot be read now, or that are not there although the graph knows them. */
+ cannot: number}
+export interface PropertyAdded {added: number; had: number; /** Images whose notes could not take it, by name. */ cannot: string[]; /** Images it did not come to, because it was told to stop. */ stopped?: number}
+/** One property for many images. It never writes over one that is there. */
+export interface ManyProperties {
+ planProperty(imageIds:Iterable<string>,key:string):PropertyPlan;
+ addProperty(imageIds:readonly string[],key:string,value:PropertyValue,progress?:(done:number,total:number)=>void,stop?:()=>boolean):Promise<PropertyAdded>;
+}
+
 /** Pixels to draw with. Neither loads: they answer with what is cached and call back later. */
 export interface ImageAssets {
  thumbnail(image:ImageRecord,ready:()=>void,pixels?:number):CanvasImageSource|null;
@@ -117,6 +129,11 @@ export interface SavedExplorations {
  whenRead():Promise<void>;
 }
 
+/** The facts of the graph for a search. Shared by every tab and block that asks, and held only while one does. */
+export interface Finding {
+ readonly findIndex: FindIndex;
+}
+
 /** Image Annotation, which may not be installed. Every door here is checked before it is shown. */
 export interface AnnotationBridge {
  /** Where Image Annotation attached a foreign region. Empty for one of ours. */
@@ -129,6 +146,6 @@ export interface AnnotationBridge {
  annotateInAnnotation(imageId:string):Promise<void>;
 }
 
-export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge,SavedExplorations {}
+export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge,SavedExplorations,ManyProperties,Finding {}
 
 export function newId(prefix:string):string{return `${prefix}-${crypto.randomUUID()}`;}

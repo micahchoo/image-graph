@@ -62,8 +62,80 @@ The graph fills those two once and keeps whatever you change them to.
 
 ## Find an image
 
-Select **Find image** in the toolbar and type part of a name or folder.
-The command palette has the same search under **Find an image in the graph**.
+Press `F`, or select **Find** in the toolbar, and type a word.
+The command palette has the same search under **Find images by word, property, tag or relation**.
+Without a word, the list shows what you can ask about.
+
+A word is looked for in names, folders, tags, and the properties of images, regions and connections.
+With more words, each one must be somewhere on the image.
+The list first offers what the word can mean, such as “artist is Turner”, with the number of images. The images come below.
+You can also type a sentence of several parts, such as “Turner before 1910, no region”. The list then offers all its conditions as one line. Words that are no condition stay words to look for.
+A limit without a property, such as “before 1910”, is offered first for a property that holds years or dates.
+A property and its value also work: “artist Turner”, “artist: Turner” or “rating 3”.
+Select a meaning and it becomes a condition above the list. **+ Condition** narrows the answer, and keeps the words that you typed.
+Select a condition to change it: another value, several values, a limit, “is not”, or “has no value”. Until the change says something, the condition stays as it was.
+In the list of values, type a part of a value and press `Enter` to add the first value that fits. `Enter` never takes a value out.
+
+### What counts as the same
+
+| Value | How it is compared |
+| --- | --- |
+| Text | Capitals make no difference. In the words you type, Latin and Greek accents and Arabic vowel marks make none either. “Is” sees accents. |
+| Hindi and Malayalam | Vowel signs count, because they are letters. The two ways to write a Malayalam chillu are the same. |
+| Chinese | A part of the text is enough, because there are no spaces between words. |
+| Link | Two values: the name of its note, and the text that it shows. |
+| List | Each item is a value. |
+| Number, year, date | In order, also in the digits of other scripts. A year is both a number and a date. |
+| “c. 1905”, “1,200”, `01/02/1905` | Text. No limit finds them, because the graph does not guess. The panel shows them. |
+| Mixed kinds under one name | Each value is compared as what it is. |
+| Property without a value | “Is there, and empty”. Without the property: “is not there”. “Has no value” finds both. |
+
+“Is not” also finds images without the property, and the panel says how many.
+Conditions on regions are about one and the same region.
+Conditions on connections are about one and the same connection, and they find the images at both ends.
+A file size without a unit is in megabytes.
+
+### When nothing is found
+
+The panel names the part of the question that finds nothing.
+It offers similar words and values, the range of a number or date, or the question without one part.
+It also says when a note or a data file cannot be read, because an image can then be missing from the answer.
+When a sync brought an image and not yet its note, the panel says that the note is not in the vault.
+While Obsidian is still reading changed notes, for example after a start, the panel says that the answer can change. It does not say what is new until Obsidian is done.
+
+### Use the answer
+
+The found images stay bright in the graph and the others become faint.
+
+- **Select** makes them the selection. You can then move, connect, explore or export them.
+- **Explore** opens them as an exploration, with at most 150 images.
+- **Save…** keeps the question as a note in `_Image Graph/Explorations`.
+- The ⋯ menu adds a property to all of them, or saves them as an editable Canvas.
+
+In an exploration, the panel says how many of the found images are on screen, and **Select** takes only those.
+
+A saved question is asked again when you open it.
+The button then names its note, for example **Save to “Turner”**, and writes the changed question there. The message has a button that puts the old version back. To make a new note, choose **Save under another name…** in the ⋯ menu.
+When you remove every condition and word, the panel lets go of the note. What you ask next is a new question, and **Save…** asks for a name.
+The order of conditions and values makes no difference: it is the same question.
+When a line of the note cannot be used, the panel says so, also after a restart. A save keeps that line in the note as a remark, but the condition is not in the question any more. Correct the line in the note first if you need it.
+The panel says how many images are new and which ones do not fit now.
+For more than 2,000 images, the note keeps only the number.
+0.6.0 and 0.6.1 cannot open such a note, and do not change it.
+
+### Add a property to many images
+
+Select images in any way, or ask a question, then choose **Add a property to these images…**.
+The window says how many images get the property, how many need a new note, and how many have the property already. Those keep their value.
+A name can have at most 200 letters. A number with more digits than a computer keeps is refused; choose the type **Text** for it.
+The graph adds one line to each note and leaves the rest of the note as it is.
+**Cancel** or `Escape` stops before the next note, and a message says how many images got the property.
+One undo takes the property out of all of them.
+If Obsidian stopped in the middle, the undo and the redo are about the notes that got the property, and no others.
+A note in which the property changed since then stays as it is, and so does one with a remark on that line. The message says how many notes stay as they are, and names two of them. When there are more, look for the property in **Find**: the notes that still have it are the ones that stayed.
+Notes that were made for the property stay, because undo does not delete files.
+
+### Go to one image
 
 Right-click an image in the file explorer and select **Find in image graph**.
 The workspace opens with that image in the middle of the view.
@@ -201,8 +273,8 @@ The history stays on the device when you remove the plugin.
 
 You cannot undo these:
 
-- Text and properties in companion notes. The note editor and File recovery cover them.
-- The companion note that a first region or connection makes. It stays, and it can hold your text.
+- Text and properties in companion notes, except a property that you gave to many images at once. The note editor and File recovery cover the others.
+- The companion note that a first region, connection or property makes. It stays, and it can hold your text.
 - The image file made by **Create image from region**. You can undo its connection and its place in the graph. Delete the file yourself.
 - Exports, note blocks and repairs of damaged data files. A repair saves an exact copy first.
 - Changes the plugin makes by itself, such as new names for old companion notes.

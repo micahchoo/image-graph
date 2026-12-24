@@ -22,6 +22,8 @@ export class Vault {
  put(path: string, text = '') {const file: File = {path, extension: path.split('.').pop()!, stat: {}, text}; this.files.set(path, file); return file;}
  rename(from: string, to: string) {const file = this.files.get(from)!; this.files.delete(from); file.path = to; this.files.set(to, file);}
 }
-export const appOn = (vault: Vault) => ({vault, metadataCache: {getFileCache: (file: File) => ({frontmatter: frontmatterOf(file.text)})}, fileManager: {
+/** Obsidian names the block of properties, also one that it cannot read or that has nothing in it. */
+const sectionsOf = (text: string) => { const block = text.match(/^\uFEFF?---\r?\n([\s\S]*?)^---[ \t]*\r?$/m); return block ? [{type: 'yaml', position: {start: {line: 0}, end: {line: block[1].split('\n').length}}}] : []; };
+export const appOn = (vault: Vault) => ({vault, metadataCache: {getFileCache: (file: File) => ({frontmatter: frontmatterOf(file.text), sections: sectionsOf(file.text)})}, fileManager: {
  renameFile: async (file: File, to: string) => {vault.rename(file.path, to);},
 }}) as never;

@@ -4,6 +4,7 @@ import {ensureFolder, isFile} from './folders';
 import {freePath, readMarked} from './exact';
 import {NoteGuard, unmarked} from './note-guard';
 import {renamed} from './renames';
+import {describe} from './question';
 import {MARK, MARK_KEY, findBlock, newNote, readBlock, replaceBlock, writeBlock, type FoundBlock, type SavedExploration} from './saved-exploration';
 
 /** Where a new one is filed. A person can move it anywhere; its property is how it is found then. */
@@ -74,14 +75,19 @@ export class ExplorationNotes {
   for (const file of this.app.vault.getFiles()) {
    if (!this.isNote(file)) continue;
    const front = this.front(file), item = {path: file.path, name: baseName(file.path), when: file.stat.mtime};
-   if (front?.[MARK_KEY] === MARK) { items.push({...item, about: about(typeof front.relation === 'string' ? front.relation : null, linksIn(front.starts_from)), readable: true}); continue; }
+   if (front?.[MARK_KEY] === MARK) { items.push({...item, about: about(typeof front.relation === 'string' ? front.relation : null, linksIn(front.starts_from)) || await this.asked(file), readable: true}); continue; }
    // Obsidian has not read the note yet, or cannot.
    let found: FoundBlock | null = null;
    try { found = findBlock(await this.app.vault.cachedRead(file)); } catch { /* listed as one that cannot be read */ }
    const saved = found && readBlock(found.source).saved;
-   items.push({...item, about: saved ? about(saved.relation, saved.starts.map(ref => ref.path)) : '', readable: !!saved});
+   items.push({...item, about: saved ? saved.find ? describe(saved.find.question) : about(saved.relation, saved.starts.map(ref => ref.path)) : '', readable: !!saved});
   }
   return items.sort((a, b) => b.when - a.when || a.name.localeCompare(b.name));
+ }
+
+ /** What a saved question asks. A property could say it too, and would be old after the next save. */
+ private async asked(file: TFile): Promise<string> {
+  try { const found = findBlock(await this.app.vault.cachedRead(file)), find = found && readBlock(found.source).saved.find; return find ? describe(find.question) : ''; } catch { return ''; }
  }
 
  async read(path: string): Promise<ExplorationNote> {

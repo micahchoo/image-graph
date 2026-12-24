@@ -27,15 +27,19 @@ export interface FrameState {
  draft: Draft | null;
  /** A zoom gesture in flight. The cached mosaic is not worth rebuilding mid-pinch. */
  zooming: boolean;
+ /** The answer to a question, or null when none is asked. The other images step back. */
+ found: ReadonlySet<string> | null;
  /** Connections on the traced path, drawn emphasised. */
  highlight: ReadonlySet<string>;
 }
 
 interface LabelJob {text: string; a: Point; b: Point; alpha: number; priority: number}
-interface TileLayer {canvas: HTMLCanvasElement; doc: Document; camera: Camera; width: number; height: number; ratio: number; positions: Map<string, Rect>; version: number; card: string; bg: string}
+interface TileLayer {canvas: HTMLCanvasElement; doc: Document; camera: Camera; width: number; height: number; ratio: number; positions: Map<string, Rect>; version: number; card: string; bg: string; found: ReadonlySet<string> | null}
 
 /** How far past the viewport a connection may reach and still be drawn, for its label. */
 const EDGE_MARGIN = 240;
+/** How much of an image is left that a question did not find: there, and out of the way. */
+const NOT_FOUND = .16;
 /** Below this scale nothing but rectangles is legible, so regions, arrows and labels stop. */
 const DETAIL_SCALE = .06;
 /** Bytes of detail thumbnail one frame may ask for, and how many images may ask. */
@@ -146,6 +150,7 @@ export class CanvasRenderer {
   } else for (const id of shown) {
    const image = scene.images.get(id), r = positions.get(id);
    if (!image || !r) continue;
+   if (state.found && !state.found.has(id)) ctx.globalAlpha = NOT_FOUND;
    ctx.fillStyle = image.missing ? palette.missing : palette.card;
    ctx.fillRect(r.x, r.y, r.width, r.height);
    const thumb = wanted.has(id) ? this.assets.thumbnail(image, this.redraw, Math.max(r.width, r.height) * s * ratio) : null;
@@ -154,6 +159,7 @@ export class CanvasRenderer {
     const tile = this.assets.overviewThumbnail(image, this.redraw);
     if (tile) ctx.drawImage(tile.source, tile.x, tile.y, tile.width, tile.height, r.x, r.y, r.width, r.height);
    }
+   ctx.globalAlpha = 1;
    outline(id, r);
    if (r.width * s > 60) this.caption(ctx, scene, state, id, r, captionBoxes);
   }
@@ -357,7 +363,7 @@ export class CanvasRenderer {
   const doc = this.doc;
   const held = this.layer?.doc === doc ? this.layer : (this.release(), null);
   if (held && held.ratio === ratio && held.width === width && held.height === height && held.camera.scale === camera.scale
-   && held.positions === scene.positions && held.version === this.version && held.card === palette.card && held.bg === palette.bg) {
+   && held.positions === scene.positions && held.version === this.version && held.card === palette.card && held.bg === palette.bg && held.found === state.found) {
    const dx = camera.x - held.camera.x, dy = camera.y - held.camera.y;
    if (dx <= 0 && dy <= 0 && dx + width >= state.width && dy + height >= state.height) return held;
   }
@@ -373,12 +379,13 @@ export class CanvasRenderer {
   for (const id of scene.spatial().query(viewportRect(at, width, height))) {
    const image = scene.images.get(id), r = scene.positions.get(id);
    if (!image || !r) continue;
+   ctx.globalAlpha = state.found && !state.found.has(id) ? NOT_FOUND : 1;
    ctx.fillStyle = image.missing ? palette.missing : palette.card;
    ctx.fillRect(r.x, r.y, r.width, r.height);
    const tile = this.assets.overviewThumbnail(image, this.redraw);
    if (tile) ctx.drawImage(tile.source, tile.x, tile.y, tile.width, tile.height, r.x, r.y, r.width, r.height);
   }
-  this.layer = {canvas, doc, camera: at, width, height, ratio, positions: scene.positions, version: this.version, card: palette.card, bg: palette.bg};
+  this.layer = {canvas, doc, camera: at, width, height, ratio, positions: scene.positions, version: this.version, card: palette.card, bg: palette.bg, found: state.found};
   return this.layer;
  }
 }

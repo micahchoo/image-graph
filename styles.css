@@ -176,3 +176,71 @@
 .image-graph-undo-modal p{margin:0 0 var(--size-4-2);overflow-wrap:anywhere}
 .image-graph-undo-modal .image-graph-undo-label{font-weight:var(--font-semibold)}
 .image-graph-undo-modal .image-graph-undo-when{color:var(--text-muted)}
+
+/* Find --------------------------------------------------------------------- */
+.image-graph-find{position:absolute;top:10px;left:10px;z-index:3;display:flex;flex-direction:column;gap:6px;width:min(340px,calc(100% - 20px));max-height:calc(100% - 58px);padding:8px;font-size:var(--font-ui-small);background:var(--background-primary);border:1px solid var(--background-modifier-border);border-radius:var(--radius-m);box-shadow:var(--shadow-s)}
+.image-graph-damage:not(.is-hidden)~.image-graph-find{top:52px;max-height:calc(100% - 100px)}
+.image-graph-find.is-hidden,.image-graph-find .is-hidden{display:none}
+.is-finding>.image-graph-card{left:362px;max-width:calc(100% - 372px)}
+.is-finding>.image-graph-path{left:362px;max-width:calc(100% - 372px)}
+.image-graph-find-top,.image-graph-find-line{display:flex;align-items:center;gap:6px}
+.image-graph-find-top>input,.image-graph-find-line>input{flex:1;min-width:0;width:100%}
+.image-graph-find button:not(.image-graph-icon-button){height:auto;padding:4px 9px;font-size:var(--font-ui-smaller);white-space:normal;text-align:start}
+.image-graph-find-chips{display:flex;flex-wrap:wrap;gap:4px}
+.image-graph-find-chip{display:flex;max-width:100%;border:1px solid var(--interactive-accent);border-radius:var(--radius-s);overflow:hidden}
+.image-graph-find-chip>button{min-width:0;border-radius:0;box-shadow:none;background:transparent;overflow-wrap:anywhere}
+.image-graph-find-chip>button:hover,.image-graph-find-chip.is-active{background:var(--background-modifier-hover)}
+.image-graph-find-chip>button:focus-visible{outline:2px solid var(--background-modifier-border-focus);outline-offset:-2px}
+.image-graph-find-chip>.image-graph-find-drop{flex:none;color:var(--text-muted)}
+.image-graph-find-summary{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.image-graph-find .image-graph-find-summary>.image-graph-find-save:not(.is-hidden){display:block;max-width:calc(100% - 48px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.image-graph-find-count{flex:1 1 auto;font-weight:var(--font-semibold);font-variant-numeric:tabular-nums}
+.image-graph-find-remarks,.image-graph-find-hint,.image-graph-find-sub{color:var(--text-muted);font-size:var(--font-ui-smaller);overflow-wrap:anywhere}
+.image-graph-find-remarks:empty{display:none}
+.image-graph-find-news{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--radius-s);background:var(--background-secondary);overflow-wrap:anywhere}
+.image-graph-find-news>span{flex:1 1 100%}
+.image-graph-find-editor{display:flex;flex-direction:column;align-items:flex-start;gap:6px;min-height:0;overflow-y:auto}
+.image-graph-find-editor p{margin:0;overflow-wrap:anywhere}
+.image-graph-find-editor>.image-graph-find-line{align-self:stretch;flex:none}
+.image-graph-find-line>span{flex:none}
+.image-graph-find-line>.image-graph-find-name{flex:1 1 auto;min-width:0;font-weight:var(--font-semibold);overflow-wrap:anywhere}
+.image-graph-find-line>select{flex:0 1 auto;min-width:0;max-width:60%}
+.image-graph-find-values{align-self:stretch;min-height:60px;overflow-y:auto}
+.image-graph-find-value{display:flex;align-items:center;gap:8px;min-height:30px;padding:2px 6px;border-radius:var(--radius-s)}
+.image-graph-find-value:hover{background:var(--background-modifier-hover)}
+.image-graph-find-value input{flex:none;margin:0}
+.image-graph-find-done{flex:none}
+.image-graph-find-list{position:relative;flex:0 1 auto;min-height:72px;max-height:560px;overflow-y:auto;overscroll-behavior:contain}
+.image-graph-find-list>div{position:relative}
+.image-graph-find-row{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:var(--radius-s);cursor:pointer}
+.image-graph-find-row.is-head{align-items:flex-end;padding-bottom:4px;color:var(--text-muted);font-size:var(--font-ui-smaller);cursor:default}
+.image-graph-find-row:not(.is-head):hover{background:var(--background-modifier-hover)}
+.image-graph-find-row.is-active{background:var(--background-modifier-hover);outline:2px solid var(--background-modifier-border-focus);outline-offset:-2px}
+.image-graph-find-row.is-selected{background:var(--text-selection)}
+.image-graph-find-row canvas{flex:none;width:28px;height:28px}
+.image-graph-find-icon{display:flex;flex:none;width:28px;justify-content:center;color:var(--text-muted)}
+.image-graph-find-icon svg{width:16px;height:16px}
+.image-graph-find-text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25}
+.image-graph-find-text>div{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.image-graph-find-number{flex:none;color:var(--text-muted);font-variant-numeric:tabular-nums}
+/* In a low window, or at a high zoom, the whole panel scrolls. Its editor would have no room of its own. */
+@media(max-height:560px){
+ .image-graph-find{max-height:calc(100% - 20px);overflow-y:auto;overscroll-behavior:contain}
+ .image-graph-find.is-editing>.image-graph-find-summary{display:none}
+ .image-graph-find>*{flex-shrink:0}
+ .image-graph-find-editor{overflow-y:visible}
+ .image-graph-find-values{max-height:130px}
+ .image-graph-find-list{max-height:220px}
+}
+.image-graph-many-field{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+.image-graph-many-field.is-hidden{display:none}
+.image-graph-many-field>span{flex:0 0 72px}
+.image-graph-many-field>input,.image-graph-many-field>select{flex:1;min-width:0}
+@media(max-width:600px){
+ .image-graph-find{top:6px;left:6px;width:calc(100% - 12px);max-height:58%}
+ .image-graph-damage:not(.is-hidden)~.image-graph-find{max-height:52%}
+ .is-finding>.image-graph-card,.is-finding>.image-graph-path{display:none}
+ .image-graph-find button:not(.image-graph-icon-button){min-height:36px}
+ .image-graph-find .image-graph-icon-button{min-width:40px;min-height:40px}
+ .image-graph-find-value{min-height:44px}
+}

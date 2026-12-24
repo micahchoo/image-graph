@@ -1,5 +1,6 @@
 import type {Rect} from './types';
 import {isRecord} from './properties';
+import {asks, readPart, writeQuestion, type Question} from './question';
 
 /** An image by its record id, with the path it had, which a person can read and which finds it when the id is not known. */
 export interface ImageRef {id?: string; path: string}
@@ -28,6 +29,16 @@ export interface SavedExploration {
  regions: string[] | null;
  /** The height of the still picture in the note, when a person set one. */
  height?: number;
+ /** A question about the images. Such a block starts from no image: the answer is asked for again each time. */
+ find?: SavedFind;
+}
+/** What was asked, and the images it found then: a mark of each, or only how many when that is a long list. */
+export interface SavedFind {question: Question; found: string[] | null; count: number | null}
+/** Marks take nine characters for each image, and a note is read on a phone too. */
+const MOST_MARKS = 2000, IN_A_LINE = 64;
+export function savedFind(question: Question, ids: readonly string[]): SavedExploration {
+ return {starts: [], relation: null, depth: 1, filter: '', expanded: [], places: [], selection: null, view: null, seen: null, regions: null,
+  find: {question, count: ids.length, found: ids.length <= MOST_MARKS ? ids.map(fingerprint) : null}};
 }
 /** What one block says. `unread` are the lines that say nothing to this version, kept so that a save puts them back. */
 export interface BlockReading {saved: SavedExploration; unread: string[]; comments: string[]; newer: boolean}
@@ -37,7 +48,7 @@ const VERSION = 1;
 const FENCE = '```';
 const LANGUAGE = 'image-graph';
 /** Every setting of this version. */
-const KNOWN = /^\s*(exploration|height|start|depth|relation|filter|expand|selected|selected-region|selected-connection|view|place|keep|seen|seen-regions)\s*:/;
+const KNOWN = /^\s*(exploration|height|start|depth|relation|filter|expand|selected|selected-region|selected-connection|view|place|keep|seen|seen-regions|find|found|found-count)\s*:/;
 const HEADER = /^\s*exploration\s*:/;
 
 /** Whether a block is a saved exploration. Any other block of this language is one a person wrote. */
@@ -67,7 +78,7 @@ export function writeBlock(saved: SavedExploration, unread: readonly string[] = 
   ...comments, ...known.map(line => `# not used: ${line.trim()}`),
   ...(saved.height === undefined ? [] : [`height: ${saved.height}`]),
   ...saved.starts.map(ref => `start: ${writeRef(ref)}`),
-  ...(saved.relation === null ? [`depth: ${saved.depth}`] : [`relation: ${quote(saved.relation)}`]),
+  ...(saved.find ? writeFind(saved.find) : saved.relation === null ? [`depth: ${saved.depth}`] : [`relation: ${quote(saved.relation)}`]),
   ...(saved.filter ? [`filter: ${quote(saved.filter)}`] : []),
   ...saved.expanded.map(ref => `expand: ${writeRef(ref)}`),
   ...(selection?.kind === 'images' ? selection.images.map(ref => `selected: ${writeRef(ref)}`) : selection ? [`selected-${selection.kind === 'edge' ? 'connection' : 'region'}: ${selection.id}`] : []),
@@ -78,6 +89,13 @@ export function writeBlock(saved: SavedExploration, unread: readonly string[] = 
   // A setting of a later version has no effect here, and that version can still need it.
   ...unread.filter(line => !KNOWN.test(line)),
  ].join('\n');
+}
+
+function writeFind({question, found, count}: SavedFind): string[] {
+ const lines = writeQuestion(question).map(part => `find: ${part}`);
+ if (count !== null) lines.push(`found-count: ${count}`);
+ for (let at = 0; found && at < found.length; at += IN_A_LINE) lines.push(`found: ${found.slice(at, at + IN_A_LINE).join(' ')}`);
+ return lines;
 }
 
 const number = (text: string | undefined): number => {
@@ -114,7 +132,8 @@ const keyOf = (ref: ImageRef): string => ref.id ?? ref.path;
  */
 export function readBlock(source: string): BlockReading {
  const saved: SavedExploration = {starts: [], relation: null, depth: 1, filter: '', expanded: [], places: [], selection: null, view: null, seen: null, regions: null};
- const reading: BlockReading = {saved, unread: [], comments: [], newer: false}, once = new Set<string>(), noUse: string[] = [];
+ const reading: BlockReading = {saved, unread: [], comments: [], newer: false}, once = new Set<string>(), noUse: string[] = [], clauses: Question['clauses'][number][] = [], texts: string[] = [], found: string[] = [];
+ let count: number | null = null;
  const add = <T extends ImageRef>(list: T[], ref: T) => { if (list.some(item => keyOf(item) === keyOf(ref))) throw new Error('Said before.'); list.push(ref); };
  for (const line of source.split(/\r?\n/)) {
   if (!line.trim()) continue;
@@ -124,6 +143,8 @@ export function readBlock(source: string): BlockReading {
    if (!pair) throw new Error('Not a setting.');
    const [, key, value] = pair;
    if (key === 'start') { add(saved.starts, readImage(value)); noUse.push(line); continue; }
+   if (key === 'find') { const part = readPart(value); if (typeof part === 'string') texts.push(part); else clauses.push(part); continue; }
+   if (key === 'found') { const marks = value.split(/\s+/).filter(Boolean); if (!marks.every(mark => /^[0-9a-f]{8}$/.test(mark))) throw new Error('Not marks.'); found.push(...marks); continue; }
    if (key === 'expand') { add(saved.expanded, readImage(value)); continue; }
    if (key === 'place' || key === 'keep') { add(saved.places, {...readPlace(value), ...(key === 'keep' ? {kept: true} : {})}); continue; }
    if (key === 'selected') {
@@ -134,7 +155,8 @@ export function readBlock(source: string): BlockReading {
     continue;
    }
    if (once.has(key)) throw new Error('Said before.');
-   if (key === 'exploration') reading.newer = number(value) > VERSION;
+   if (key === 'found-count') { count = number(value); if (!Number.isInteger(count) || count < 0) { count = null; throw new Error('Not a count.'); } }
+   else if (key === 'exploration') reading.newer = number(value) > VERSION;
    else if (key === 'depth') { const depth = number(value); if (![1, 2, 3].includes(depth)) throw new Error('From 1 to 3.'); saved.depth = depth; noUse.push(line); }
    else if (key === 'relation' || key === 'filter') { const text = unquote(value); if (!text) throw new Error('No relation.'); saved[key] = text; }
    else if (key === 'height') { const height = number(value.replace(/px$/, '')); if (height < 120 || height > 900) throw new Error('From 120 to 900.'); saved.height = Math.round(height); }
@@ -148,6 +170,9 @@ export function readBlock(source: string): BlockReading {
    once.add(key);
   } catch { reading.unread.push(line); }
  }
+ const question = {clauses, text: texts.join(' ')};
+ // A list of marks that is not as long as its count was cut or merged, and says nothing for sure.
+ if (asks(question)) saved.find = {question, count, found: count !== null && found.length === count ? [...new Set(found)] : null};
  // A relation has no starts and no steps, and a block for one has no lines for them.
  if (saved.relation !== null) { reading.unread.push(...noUse); saved.starts = []; saved.depth = 1; }
  return reading;

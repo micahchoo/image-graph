@@ -10,6 +10,9 @@ import {Exploration} from './exploration';
 import {isSavedBlock, readBlock} from './saved-exploration';
 import {listNames} from './explorations';
 import {baseName} from './links';
+import type {FindIndex} from './find-index';
+import {describe, find, idsOf, images, type Question} from './question';
+import {gridSize, packRows, rowWidth} from './layout';
 
 /** `path` is absent for a relation, which belongs to no one picture. */
 export interface EmbedSpec {path: string | null; depth: number; relation: string | null; height: number}
@@ -20,6 +23,8 @@ const MIN_HEIGHT = 120, MAX_HEIGHT = 900, DEFAULT_HEIGHT = 360;
 /** Few enough to stay legible in a block. A glance, not a map: the footer says how many
  * there are in full, and the button opens the workspace where they all fit. */
 const EMBED_LIMIT = 16;
+/** Images of a question stand in rows and not in a graph, so a few more of them stay legible. */
+const FOUND_LIMIT = 24;
 /** Room under the pictures for their captions. */
 const CAPTION_BAND = 18;
 
@@ -66,6 +71,8 @@ export interface EmbedHost {
  thumbnail(image: ImageRecord, ready: () => void, pixels?: number): CanvasImageSource | null;
  reveal(path: string): Promise<void>;
  exploreRelation(relation: string): Promise<void>;
+ /** For a block that holds a question. */
+ readonly findIndex: FindIndex;
  /** Open the exploration a block holds. */
  openSaved(source: string): Promise<void>;
 }
@@ -97,6 +104,7 @@ export function renderEmbed(container: HTMLElement, source: string, host: EmbedH
   container.addClass('image-graph-embed');
   if (saved) {
    if (saved.newer) { container.createEl('p', {cls: 'image-graph-embed-problem', text: 'A newer version of the plugin saved this exploration. Update the plugin on this device.'}); return; }
+   if (saved.saved.find) { answer(saved.saved.find.question, saved.saved.height ?? DEFAULT_HEIGHT, saved.unread.length); return; }
    const snapshot = host.getSnapshot(), ex = Exploration.fromSaved(snapshot, saved.saved, null);
    if (!ex) { container.createEl('p', {cls: 'image-graph-embed-problem', text: saved.saved.relation !== null ? `No connection is labelled “${saved.saved.relation}” now.` : `Nothing this exploration starts from is in the image graph${saved.saved.starts.length ? `: ${listNames(saved.saved.starts.map(ref => baseName(ref.path)))}` : ''}.`}); return; }
    const height = saved.saved.height ?? DEFAULT_HEIGHT, n = ex.graph.ids.length;
@@ -121,7 +129,15 @@ export function renderEmbed(container: HTMLElement, source: string, host: EmbedH
   foot(spec.relation ? `Every “${spec.relation}” connection · ${graph.ids.length} images${more}` : `${(image!.path.split('/').pop() ?? image!.path)} · ${graph.ids.length} images, ${spec.depth} hop${spec.depth === 1 ? '' : 's'}${more}`,
    () => spec.relation && !image ? host.exploreRelation(spec.relation) : host.reveal(image!.path));
  };
- const still = (graph: Neighborhood, positions: Map<string, Rect>, snapshot: GraphSnapshot, height: number) => {
+ const answer = (question: Question, height: number, unread: number) => {
+  const {facts} = host.findIndex;
+  if (!facts) { container.createEl('p', {cls: 'image-graph-embed-problem', text: 'Reading the images…'}); return; }
+  const ids = idsOf(facts, find(facts, question)), snapshot = host.getSnapshot(), shown = new Set(ids.slice(0, FOUND_LIMIT)), byId = new Map(snapshot.images.filter(item => shown.has(item.id)).map(item => [item.id, item]));
+  const cells = [...shown].flatMap(id => { const image = byId.get(id); return image ? [{id, ...gridSize(image)}] : []; }), places = packRows(cells, rowWidth(cells.length) * 1.6);
+  if (cells.length) still({edges: []}, new Map(cells.map(({id, width, height: tall}) => [id, {...places.get(id)!, width, height: tall}])), snapshot, height);
+  foot(`${describe(question)} · ${images(ids.length)}${ids.length > cells.length ? `, the first ${cells.length} here` : ''}${unread ? `. ${unread === 1 ? 'A line' : `${unread} lines`} of this block cannot be used, so this can be too many` : ''}`, () => host.openSaved(source));
+ };
+ const still = (graph: Pick<Neighborhood, 'edges'>, positions: Map<string, Rect>, snapshot: GraphSnapshot, height: number) => {
   const mine = generation, width = Math.max(200, container.clientWidth || 640), ratio = win?.devicePixelRatio ?? 1;
   const canvas = container.createEl('canvas', {cls: 'image-graph-embed-canvas'});
   canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
@@ -154,6 +170,6 @@ export function renderEmbed(container: HTMLElement, source: string, host: EmbedH
   timer = win.setTimeout(() => { timer = undefined; draw(); }, 120);
  };
  draw();
- const unsubscribe = host.subscribe(schedule);
- return {dispose() { disposed = true; if (timer !== undefined) win?.clearTimeout(timer); unsubscribe(); }};
+ const unsubscribe = host.subscribe(schedule), release = saved?.saved.find ? host.findIndex.use(schedule) : () => {};
+ return {dispose() { disposed = true; if (timer !== undefined) win?.clearTimeout(timer); unsubscribe(); release(); }};
 }

@@ -9,7 +9,7 @@ export type Command=
  |{kind:'mode';mode:'rect'|'polygon'|'move'}
  |{kind:'connect'}|{kind:'explore'}|{kind:'expand'}|{kind:'pin'}|{kind:'properties'}
  |{kind:'home'}|{kind:'zoom';to:'reset'|'all'|'selection'}
- |{kind:'save'}|{kind:'open'}|{kind:'finish'}|{kind:'delete'}|{kind:'menu'}|{kind:'help'}|{kind:'undo'}|{kind:'redo'}
+ |{kind:'save'}|{kind:'open'}|{kind:'find'}|{kind:'finish'}|{kind:'delete'}|{kind:'menu'}|{kind:'help'}|{kind:'undo'}|{kind:'redo'}
  |{kind:'nudge';dx:number;dy:number;far:boolean};
 
 const ARROWS:Record<string,[number,number]>={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
@@ -55,6 +55,7 @@ export function commandFor(event:KeyboardEvent):Command|null{
   // A key that is held must not save thirty times, or type into the field that its first press opened.
   case's':return event.repeat?null:{kind:'save'};
   case'o':return event.repeat?null:{kind:'open'};
+  case'f':return event.repeat?null:{kind:'find'};
   case'0':return{kind:'home'};
   case'enter':return{kind:'finish'};
   case'delete':case'backspace':return{kind:'delete'};
@@ -67,7 +68,7 @@ export function commandFor(event:KeyboardEvent):Command|null{
 /** Commands that must not also reach Obsidian. */
 export function swallows(command:Command):boolean{
  return command.kind==='nudge'||command.kind==='delete'||command.kind==='menu'||command.kind==='help'||command.kind==='zoom'
-  ||command.kind==='undo'||command.kind==='redo'||command.kind==='save'||command.kind==='open';
+  ||command.kind==='undo'||command.kind==='redo'||command.kind==='save'||command.kind==='open'||command.kind==='find';
 }
 
 /** The panel `?` opens. Every row names a key this file answers. */
@@ -81,6 +82,7 @@ export const SHORTCUTS:Array<{group:string;rows:Array<[string,string]>}>=[
   ['Shift + 0 / 1 / 2','Zoom to 100% / everything / the selection'],
  ]},
  {group:'Select',rows:[
+  ['F','Find images by a word, a property, a tag or a relation'],
   ['Click','Select an image, region or connection'],
   ['Shift + click','Add an image to the selection, or take it out'],
   ['Shift + drag','Select every image the band touches'],

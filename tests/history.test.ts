@@ -11,6 +11,7 @@ class MemoryShelf implements Shelf {
  async read() {if (this.fail) throw new Error('broken'); return [...this.rows.values()].map(row => ({...row}));}
  async add(step: Step) {if (this.fail) throw new Error('full'); this.rows.set(step.id, {...step});}
  async mark({id, state, moved, when}: Step) {if (this.fail) throw new Error('full'); const row = this.rows.get(id); if (row) this.rows.set(id, {...row, state, moved, when});}
+ async cut({id, text}: Step) {const row = this.rows.get(id); if (row) this.rows.set(id, {...row, text});}
  async drop(ids: readonly number[]) {for (const id of ids) this.rows.delete(id);}
  close() {}
 }

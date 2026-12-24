@@ -15,6 +15,8 @@ Explore your image vault, mark regions, and connect images with labeled relation
 - Exploration from one image through one, two, or three connection steps.
 - Separate expansion of neighbors, pinned images, and path highlights.
 - Explorations saved under a name, each as a note that you can link to.
+- Search by property, tag or relation, with the values that exist offered as you type.
+- One property for many images at once, with one undo.
 - Editable Canvas exports and visual snapshots.
 - Explicit image extraction from a region, with source references.
 - Regions drawn with the Image Annotation plugin, shown in the graph and opened in that plugin.
@@ -49,6 +51,7 @@ Later sessions reuse these thumbnails from the vault.
 | Draw a polygon | `G`, select corners, then select Finish polygon |
 | Connect a selection | `C` |
 | Explore an image | `E` |
+| Find images | `F` |
 | Save an exploration | `S` |
 | Open a saved exploration | `O` |
 | Open properties | `I` |
@@ -74,6 +77,13 @@ Additional properties can describe confidence, sources, or other details.
 Image properties and tags live in companion Markdown notes.
 When an image first needs saved metadata or annotations, the plugin creates its companion note.
 Opening the vault does not create a note for every image.
+
+## Find images
+
+Press `F` and type a word, such as a painter's name.
+Select what you mean from the list, for example “artist is Turner”, and add conditions, such as “before 1910”.
+The found images stay bright. Select them, explore them, save the question, or give all of them a property.
+The [guide](docs/guide.md#find-an-image) says how values are compared.
 
 ## Explore connections
 

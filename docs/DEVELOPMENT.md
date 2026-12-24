@@ -139,6 +139,24 @@ Spatial module src/spatial.ts exports SpatialIndex(order, positions):
 - Three paths by window size: whole layout returns the id list, most of the grid runs one scan, a small window walks buckets.
 - Rebuilt only when the id list or position map changes identity, or view.ts#indexVersion is bumped for an in-place move.
 
+Search modules, each without a view except the panel:
+- src/words.ts decides when two texts are the same (keyOf), what a typed word matches (plain), and what has an order (measureOf). No other module compares values.
+- src/facts.ts reads a snapshot and the notes into Facts, in steps. src/question.ts answers a Question from Facts and knows nothing of Obsidian. A part of a saved question that cannot be read throws; dropping it in silence would find too much.
+- src/find-index.ts holds one Facts for all panes and embeds. It is counted: the last user that leaves releases it. Slices take at most 6 ms, and the old Facts answer until the new ones are whole.
+- src/find-state.ts holds what a person did in the panel, as data (`FindState`). Each key and click is a function from one state to the next. `look(facts, state)` gives everything the panel shows: the conditions, the answer, each count and each sentence. A new count or sentence belongs in `look`, or in src/find-news.ts for the one about the last save. Do not keep one in the panel: it would soon be about another moment.
+- `meaning` and `sameQuestion` in src/question.ts decide when two conditions or questions are the same. `sentence` and `describe` are for a person: they cut long values and say “A, B or 2 more”. Never compare those.
+- `FindIndex.late` is true when the facts were read while Obsidian still read notes. Obsidian gives no public number of notes to read, so main.ts looks at `inProgressTaskCount`; without it `late` is false. The event `resolved` ends it.
+- `keepState` in src/view.ts compares everything that `getState` keeps. A new part of the state goes into both, or a restart brings an old one back.
+- src/find-panel.ts draws one `look`, and keeps only the active row, the scroll and the focus. It changes nothing in the vault; view.ts acts through FindHooks.
+- tests/find-acts.ts does random acts and judges the screen. Its judge uses no code of the plugin. tests/find-state.test.ts runs it on the state.
+- The renderer dims through FrameState.found only.
+
+Properties of a note: src/note-text.ts changes the lines of one property and checks the result by parsing it. Never call `processFrontMatter`: it writes every property again, so remarks, quotes and bytes that are not UTF-8 are lost. In store.ts, `reviseNote` is the one way to change a note that exists; it writes nothing when nothing changes, and leaves and names a note that it cannot read for certain.
+
+Many properties: src/note-property.ts adds one property or takes it out, with note-text.ts. store.ts#addProperty and history kind `notes` are the only users.
+- A step keeps the text of the added property, not the note. Undo compares the property as it stands in each note, leaves and names the ones that differ, and cuts them out of the step. A step that was stopped is cut to what was done.
+- Undo never deletes a note.
+
 Shortcuts module src/shortcuts.ts exports Command, commandFor, swallows and SHORTCUTS:
 - commandFor maps a KeyboardEvent to a Command; view.ts#obey switches over it exhaustively, so a new Command must be handled.
 - SHORTCUTS is the `?` panel. A new key needs a row there as well as a branch in obey.

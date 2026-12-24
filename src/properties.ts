@@ -1,4 +1,5 @@
 import type {Properties, PropertyValue} from './types';
+import {keyOf} from './words';
 
 /** The property a companion note carries its connections in. `links.ts` writes the value. */
 export const LINKS_KEY = 'connections';
@@ -8,6 +9,8 @@ export const ANNOTATIONS_KEY = 'annotations';
 export const RESERVED_KEYS = ['image', 'image_graph_id', LINKS_KEY, ANNOTATIONS_KEY] as const;
 /** Keys that would reach Object.prototype through a plain assignment. */
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+/** YAML reads a name on one line of at most 1,024 characters, and nobody can read one of 200. */
+const LONGEST_NAME = 200;
 
 /** Where a value sits inside a property, as a path a person can read: `sources / 2 / url`. */
 export type PropertyPath = Array<string | number>;
@@ -29,6 +32,24 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
  !!value && typeof value === 'object' && !Array.isArray(value);
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
  isRecord(value) && Object.getPrototypeOf(value) === Object.prototype;
+
+/** For a name that a person gives to many notes. A longer one that a note has already stays there. */
+export function checkNewKey(key: string): void {
+ checkKey(RESERVED_KEYS.find(name => keyOf(name) === keyOf(key)) ?? key, [], RESERVED_KEYS);
+ if (key.length > LONGEST_NAME) throw new PropertyError(`Use a different property name: this one has ${key.length.toLocaleString()} letters, and at most ${LONGEST_NAME} are possible.`);
+}
+/** The number that a person typed. One that a computer cannot hold as it was typed is refused, because the note would get another one. */
+export function readNumber(text: string): number {
+ const value = Number(text);
+ if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(text) || !Number.isFinite(value)) throw new PropertyError(`“${text}” is not a number.`);
+ if (digitsOf(text) !== digitsOf(String(value))) throw new PropertyError(`“${text}” has more digits than a number can keep: it would become ${value}. Choose the type Text to keep it as it is.`);
+ return value;
+}
+/** Two ways to write one number give the same text: its digits without zeros at the ends, and where they stand. */
+function digitsOf(text: string): string {
+ const [, sign, whole, part = '', power = '0'] = text.match(/^([+-]?)(\d*)\.?(\d*)(?:e([+-]?\d+))?$/i)!, all = whole + part, digits = all.replace(/^0+/, '').replace(/0+$/, '');
+ return digits ? `${sign === '-' ? '-' : ''}${digits} ${Number(power) + whole.length - (all.length - all.replace(/^0+/, '').length)}` : '0';
+}
 
 export function checkKey(key: string, path: PropertyPath = [], reserved: readonly string[] = []): void {
  if (!key.trim()) throw new PropertyError('Enter a property name.', path);

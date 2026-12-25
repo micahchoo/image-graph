@@ -120,4 +120,18 @@ describe('OverviewAtlas',()=>{
   const vault=new Vault(),a=image('a'),b=image('b');for(const im of [a,b])vault.files.set(im.path,new FakeTFile(im.path) as File);const first=environment(vault),atlas=new OverviewAtlas(first.app,first.doc);atlas.sync([a]);atlas.get(a,()=>{});await new Promise(r=>setTimeout(r,130));atlas.sync([a,b]);atlas.get(b,()=>{});await new Promise(r=>setTimeout(r,130));const reads=vault.originalReads;atlas.dispose();
   const second=environment(vault),reloaded=new OverviewAtlas(second.app,second.doc);reloaded.sync([a,b]);reloaded.get(a,()=>{});await new Promise(r=>setTimeout(r,130));expect(vault.originalReads).toBe(reads);expect(reloaded.stats.ready).toBe(2);reloaded.dispose();
  });
+ it('decodes one picture when one of a page has changed, now and after a start',async()=>{
+  const vault=new Vault(),all=['a','b','c'].map(image);for(const im of all)vault.files.set(im.path,new FakeTFile(im.path) as File);
+  const {app,doc}=environment(vault),atlas=new OverviewAtlas(app,doc);atlas.sync(all);await atlas.tiles(0);expect(vault.originalReads).toBe(3);
+  vault.files.get('b.png')!.stat.mtime=2;atlas.invalidate('b.png');const page=await atlas.tiles(0);expect([vault.originalReads,page?.ready.size]).toEqual([4,3]);await new Promise(r=>setTimeout(r,20));atlas.dispose();
+  vault.files.get('c.png')!.stat.mtime=2;const next=environment(vault),again=new OverviewAtlas(next.app,next.doc);again.sync(all);expect((await again.tiles(0))?.ready.size).toBe(3);expect(vault.originalReads).toBe(5);again.dispose();
+ });
+ it('gives the tiles of a page once they are built, and nothing for a page that is not there',async()=>{
+  const vault=new Vault(),all=['a','b'].map(image);vault.files.set('a.png',new FakeTFile('a.png') as File);
+  const {app,doc}=environment(vault),atlas=new OverviewAtlas(app,doc);atlas.sync(all);const page=await atlas.tiles(0);
+  expect([...page!.ready]).toEqual([0]);expect(page!.images.map(im=>im?.id)).toEqual(['a','b']);expect(page!.data).toHaveLength(512*512*4);expect(await atlas.tiles(1)).toBeNull();
+  // The file went and came back as another picture, and no event said that it changed.
+  vault.files.get('a.png')!.stat.mtime=9;const reads=vault.originalReads,late=await atlas.tiles(0);expect(late!.stamps[0]).toBe('9:1');expect(vault.originalReads).toBeGreaterThan(reads);
+  const waits=atlas.tiles(0);atlas.dispose();await waits;expect(await atlas.tiles(0)).toBeNull();
+ });
 });

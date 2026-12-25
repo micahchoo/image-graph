@@ -1,3 +1,32 @@
+# 0.11.0
+
+Find the images that look the same.
+
+- You save a picture, get it again smaller in a message, and make a screenshot of it in a page. Later you do not know which one you described. Select **Twins** in the toolbar, or press `T`. Each row holds images that look the same: in another size, another format, colder, darker, without colour, or turned.
+- Select one image first, and `T` asks only about that one. It looks more closely: it also finds many cuts of the image and larger pictures that have it inside. Each row says “Looks the same”, “A part of it” or “A larger picture with it inside”. Below them are images that are only alike.
+- The button at the end of a row shows the copies side by side, with their pixels, format, size and date, and how many notes and connections use them. A frame shows where a part is in the larger picture.
+- Tick rows and select **Connect**, open the images, or refuse them. A line goes only between two images that were compared with each other. A refusal lasts, and a sync brings it to your other devices. No image is deleted, changed or merged.
+- Everything is computed on your device from the pixels. Nothing is sent, and nothing was added that has to be downloaded.
+
+Limits:
+
+- We counted on invented vaults: 97 of 100 copies in another size, format, light or turn were found, and 63 of 100 that were scanned again. Of cuts and screenshots, the search in the whole vault finds few. When you ask about one image, it found a little more than half of them. Your vault can be different.
+- “Looks the same” can be wrong. Screens of one app, slides, charts, maps, drawings and receipts that differ only in a small place can count as the same, and so can one picture in other colours. In that vault, 4 of 850 offered pairs were not copies. A vault with many screens and slides gets more of them. Compare the images before you delete anything.
+- Mirrored copies, plain surfaces and SVG files are not compared.
+- The first search in a large vault waits until the thumbnails of the overview are built. With 20,000 images it then needs about eight minutes, and the rows come during that time. After that only new and changed images are read.
+
+Also corrected:
+
+- When the note of an image was renamed outside Obsidian, and its properties could not be read or had a blank after the first dashes, the image got a second note. The graph now finds the first one, and writes nothing in it.
+- When a sync changed a note while the window of suggestions was open, the focus jumped to the first row. It stays where it was, and so does the list.
+- Suggested connections: images in one row of a table are side by side, however wide the cells are, and the next row is another place. A short word between two images counts as text. Five images in a list of tasks are named as too many. Images in a block between two lines `%%` and in the folder of your templates are left out. An image in `%%` inside a line of text still counts.
+- A note with 5,000 headings no longer holds up the window of suggestions.
+- When Obsidian was stopped by force during a change, there was sometimes no undo for it. The step is now kept before the change is written, unless the device is very slow.
+- When one image changed, the overview read up to 256 images again. It now reads that one.
+- The README now says that Obsidian Sync carries the connections only when **Sync all other types** is on.
+
+Your data files have the same form as before, and 0.10.0 can open them. 0.10.0 does not read which twins you refused, and leaves those lines as they are. Tested in a desktop vault and in phone emulation. No screen reader and no real phone was used.
+
 # 0.10.0
 
 Your notes suggest connections.

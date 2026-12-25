@@ -13,6 +13,7 @@ import {fingerprint, readBlock, savedFind, writeBlock, type SavedExploration, ty
 import {FindPanel} from './find-panel';
 import {findNews} from './find-news';
 import {SuggestModal} from './suggest-modal';
+import {TwinModal} from './twin-modal';
 import {DescribeBar} from './describe-bar';
 import {readingOrder} from './describing';
 import {PropertyModal} from './property-modal';
@@ -247,6 +248,7 @@ export class ImageGraphView extends ItemView {
   button(bar,'Find',()=>this.findImage()).setAttribute('aria-label','Find images by a word, a property, a tag or a relation');
   button(bar,'Describe',()=>this.describe()).setAttribute('aria-label','Write a property on the images');
   button(bar,'Suggested',()=>this.suggestConnections()).setAttribute('aria-label','Look at the connections that your notes suggest');
+  button(bar,'Twins',()=>this.findTwins()).setAttribute('aria-label','Find images that look the same');
   button(bar,'Saved',()=>this.pickExploration()).setAttribute('aria-label','Open a saved exploration');
   /* One group for the five tools. Rectangle, polygon and connect had no button at all, so
    * somebody who never pressed R and never right-clicked could not draw a region. The label
@@ -353,7 +355,7 @@ export class ImageGraphView extends ItemView {
   this.unsubscribeJobs=this.host.subscribeJobs(()=>this.schedule());
   this.refresh();
  }
- async onClose():Promise<void>{this.describer?.close();this.suggesting?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
+ async onClose():Promise<void>{this.describer?.close();this.suggesting?.close();this.twinning?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
  private refresh(){
   if(!this.active)return;
   this.scene.refresh();this.hoverRead=null;
@@ -508,6 +510,12 @@ export class ImageGraphView extends ItemView {
   this.suggesting=new SuggestModal(this.app,this.host,()=>{this.suggesting=null;if(this.active)this.canvas.focus();});this.suggesting.open();
  }
  private suggesting:SuggestModal|null=null;
+ /** The twins of one image. Without a name it is the one that is selected, and with none or many it is every image. */
+ findTwins(id:string|null=this.selected.size===1?[...this.selected][0]:null){
+  if(this.twinning)return;this.cancel();
+  this.twinning=new TwinModal(this.app,this.host,id,()=>{this.twinning=null;if(this.active)this.canvas.focus();});this.twinning.open();
+ }
+ private twinning:TwinModal|null=null;
  /** Bring what is in hand to where it can be seen beside the bar, large enough to read what is on it. */
  private bringToHand(){
   const ids=[...this.selected],one=ids.length===1?this.positions.get(ids[0]):undefined,all=this.scene.bounds(ids),width=this.canvas.clientWidth,height=this.canvas.clientHeight;if(!all||width<MIN_VIEWPORT)return;
@@ -771,6 +779,7 @@ export class ImageGraphView extends ItemView {
    case'find':return this.findImage();
    case'describe':return this.describe();
    case'suggest':return this.suggestConnections();
+   case'twins':return this.findTwins();
    case'home':return this.exploration?this.exitExploration():this.fit();
    case'zoom':return this.zoomPreset(command.to);
    case'finish':if(this.mode==='polygon')this.finishPolygon();return;
@@ -876,6 +885,7 @@ export class ImageGraphView extends ItemView {
    if(single)item('Open image','image',()=>this.run(()=>this.host.openImage(e.imageId)));
    if(single)item('Open companion note','file-text',()=>this.run(()=>this.host.openCompanion(e.imageId)));
    if(single&&this.host.annotationAvailable())item('Annotate in Image Annotation','pen-tool',()=>this.run(()=>this.host.annotateInAnnotation(e.imageId)));
+   if(single)item('Find the twins of this image…','copy',()=>this.findTwins(e.imageId));
    item(`Describe ${these}…`,'pencil',()=>this.describe(ids));
    if(many)item(`Add a property to ${these}…`,'list-plus',()=>this.addProperty(ids));
    if(!ex&&!everything){section();item(`Return ${these} to the grid`,'layout-grid',()=>this.returnToGrid(ids));}
@@ -896,6 +906,7 @@ export class ImageGraphView extends ItemView {
     item(ex.sheet?'Show as a web':'Show in groups',ex.sheet?'git-fork':'layout-grid',()=>this.setArrange(ex.sheet?'web':'groups'));}
    item('Describe images…','pencil',()=>this.describe());
    item('Connections that your notes suggest…','lightbulb',()=>this.suggestConnections());
+   item('Images you have more than once…','copy',()=>this.findTwins(null));
    item('Fit everything','maximize',()=>this.fit());
    if(this.selected.size)item('Zoom to the selection','zoom-in',()=>this.zoomPreset('selection'));
    section();

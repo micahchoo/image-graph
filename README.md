@@ -15,6 +15,7 @@ Explore your image vault, mark regions, and connect images with labeled relation
 - Exploration from one image through one, two, or three connection steps.
 - Large explorations in groups: which images belong together, why, and which are the exceptions.
 - Suggested connections: images that your notes show together, for you to connect or to refuse.
+- Twins: images that look the same in another size, format, light or turn, or that are cut out of each other.
 - Separate expansion of neighbors, pinned images, and path highlights.
 - Explorations saved under a name, each as a note that you can link to.
 - Search by property, tag or relation, with the values that exist offered as you type.
@@ -57,6 +58,7 @@ Later sessions reuse these thumbnails from the vault.
 | Find images | `F` |
 | Describe images | `D` |
 | Look at suggested connections | `N` |
+| Find the twins of an image, or of all | `T` |
 | Show an exploration in groups, or as a web | `A` |
 | Save an exploration | `S` |
 | Open a saved exploration | `O` |
@@ -106,6 +108,15 @@ Press `N`, or select **Suggested** in the toolbar, to see the places in your not
 Tick the places that belong together, write a relation, and select **Connect**. **Refuse** the others, and the graph does not ask about them again.
 Nothing is written before you select a button.
 The [guide](docs/guide.md#suggested-connections) has the details.
+
+## Twins
+
+Press `T`, or select **Twins** in the toolbar, to see the images in your vault that look the same: smaller, in another format, colder, without colour, or turned.
+Select one image first, and `T` looks for the twins of that image only. It then also finds many cuts and screenshots of it, and shows what is only alike.
+Screens, slides, charts and receipts that differ in one small place can look the same too, so compare them first.
+**Compare** shows the copies side by side with their size, date and use. You can connect them, open them, or refuse them.
+No image is deleted, changed or merged. All of it happens on your device.
+The [guide](docs/guide.md#twins) says what is found and what is missed.
 
 ## Explore connections
 
@@ -163,6 +174,9 @@ Select one to open its region note, open it in Image Annotation, connect it, or 
 Edit or delete those regions in Image Annotation. The graph reads its index and never writes to it.
 
 ## Storage and compatibility
+
+The graph keeps its connections in `.json` files, and what you refused in `.jsonl` files, in the folder `_Image Graph`.
+Obsidian Sync does not carry these files at first. On each device, turn on **Sync all other types** in **Settings → Sync**, and start Obsidian again. Without it, another device gets your images and notes, but not the connections.
 
 If a data file is damaged, the rest of the graph still opens. Run **Show damaged data files** to see what is missing and how to get it back.
 See [the storage guide](docs/guide.md) for file locations and recovery behavior.

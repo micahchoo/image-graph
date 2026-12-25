@@ -28,7 +28,7 @@ Select a region and drag one of its grips to resize it, or type the fractions un
 
 `_Image Graph/Damaged/` contains copies of damaged data files. It appears only after a repair you asked for, and the plugin never reads it.
 
-`_Image Graph/Refused/` contains the suggestions that you refused, one file for each device. See [Suggested connections](#suggested-connections).
+`_Image Graph/Refused/` contains the suggestions and the twins that you refused, one file for each device. See [Suggested connections](#suggested-connections).
 
 `_Image Graph/Explorations/` contains the explorations you saved, one note each. See [Save an exploration](#save-an-exploration).
 
@@ -198,13 +198,14 @@ Press `N`, or select **Suggested** in the toolbar. The command palette has it as
 
 Each row is one place in one note. It shows the images, the name of the note, the heading, and why the images are there:
 
-- **Side by side**: at most six signs are between the images, such as spaces, a line end, or the marks of a list or a table. A very short word can be there too.
+- **Side by side**: nothing to read stands between the images. They are in one line, in one row of a table, or in lines below each other, also as a list or a list of tasks.
 - **Under one heading**: there is text between them, and the heading has at most four images.
 - **In one note**: the same, in a part of a note that has no heading.
 
 A place has two to four images. When there are more under one heading, only the images that stand side by side are a place.
 The window names the notes that have more than four images in one place. For these, [one property for all of them](#add-a-property-to-many-images) says more than lines.
 When a chain of connections already joins the images of a place, it is not shown.
+Images in a block between two lines `%%` are not counted, and neither are notes in the folder of your templates. The graph reads that folder from the settings of **Templates**, **Daily notes** and Templater.
 
 ### Connect
 
@@ -228,6 +229,68 @@ A refusal is not a change to the graph, so `Ctrl` or `⌘` with `Z` does not tak
 Refusals are in `_Image Graph/Refused/`. Each device writes only its own file, and reads all of them, so a sync has no conflict in them.
 When two devices say different things about the same two images, the later one counts.
 If your sync does not carry files that end in `.jsonl`, each device has only its own refusals. In Obsidian Sync, turn on **Sync all other types**.
+
+## Twins
+
+You can have one picture two or three times and not know it: a smaller copy, a screenshot of a scan, a colder version.
+The graph compares the pictures themselves, on your device. Names and dates do not count.
+
+### Of the whole vault
+
+Press `T` when no image is selected, or select **Twins** in the toolbar. The command palette has it as **Find images you have more than once**.
+Each row holds images that look the same, or one image and the parts that are cut out of it. The image with the most pixels comes first.
+The rows come while the graph still compares. You can answer them at once, or close the window: what was compared is kept.
+
+### Of one image
+
+Select one image and press `T`. The menu of an image and the menu of an image file have **Find the twins of this image** too.
+This looks more closely, so it also finds cuts of the image and larger pictures that have it inside. Each row says what it is:
+
+- **Looks the same**: all of it, in any size, format or light, also in quarter turns.
+- **A part of it**, or **A larger picture with it inside**.
+- **Alike**: light and dark are in the same places, but the graph does not take it for a copy. At most six come, below the others.
+
+### What you can do
+
+1. Select the button at the end of a row to compare the images side by side. You see their folder, pixels, format, file size and date, and how many notes and connections use them. A frame shows the place of a part.
+2. **Open both** opens the images in tabs. To delete one, do it there or in the file explorer. Look first at which copy your notes use.
+3. Tick rows and select **Connect**. The relation is “looks the same as”, “part of” with an arrow to the larger one, or “resembles”. A line goes only between two images that the graph compared with each other. If you write a word, all lines get that word. One press is one undo.
+4. **Refuse** the rows that are not twins. They do not come again. A row with more than two images can lose one of them: select it, and it is refused beside the others.
+
+The graph never deletes, changes or merges an image.
+
+### What is found, and what is missed
+
+We counted this on two invented vaults with 1,281 images each: photographs, drawings, pages of text, screenshots, receipts, charts and slides, and 852 copies of them. Your vault can be different.
+
+| Copy | Whole vault | One image |
+| --- | --- | --- |
+| Another size, format or light, without colour, or turned | 97 in 100 | 92 in 100 |
+| Scanned again: crooked, with a rim and grain | 63 in 100 | 10 of 20 |
+| Cut to 85 in 100 of each side, or a little more | 42 in 100 | 9 of 16 |
+| Cut to about half | 8 in 100 | 14 of 24 |
+| Inside a screenshot | none | 14 of 22 |
+
+Of 850 pairs that were offered, 4 were not copies. All four were drawings.
+
+“Looks the same” is not a promise. These images can look the same to the graph, and they are not copies:
+
+- Screens of one app and slides of one set, when only a small place differs. In a test with 27 screens and 27 slides, 18 of 702 pairs were offered.
+- Charts, maps, calendars and terminals that differ in a bar, a mark or a few letters, and receipts of one shop.
+- One picture in other colours. The graph compares light and dark only.
+- A picture before and after a small retouch.
+
+Compare them before you delete anything.
+
+- A picture that is almost one plain surface is not compared. A format that Obsidian cannot show is not compared, and neither is an SVG. The window says how many images could not be read.
+- A mirrored copy is not found. A part that is also turned is not found.
+- In a photograph that a phone has stored on its side, a part can be missed.
+
+### How it works in a large vault
+
+The small pictures of the overview choose the pairs that are worth a closer look, and only those images are read again, at 256 pixels.
+The likeliest pairs come first. In a test with 20,000 images, the first new rows came after one minute, and the whole search needed about eight. About one image, whole copies come first, and the look for parts needs ten to twenty seconds more. The graph stays usable during this time.
+The answers are in `_Image Graph/Thumbnails/twins.json`. When an image changes, only that image is compared again. You can delete the file, and the graph makes it again.
 
 ## Four ways to explore
 

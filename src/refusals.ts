@@ -7,15 +7,16 @@ import {pairKey, type Pair} from './suggestions';
 /** What a person refused, one file for each device. */
 export const REFUSALS_ROOT = `${PLUGIN_ROOT}/Refused`;
 /** `no` is a refusal, and without it the refusal is taken back. The later one of two counts. */
-type Decision = {no: boolean; at: number} & ({pair: Pair} | {folder: string});
+type Decision = {no: boolean; at: number} & ({pair: Pair} | {/** Two images that are not twins. Another shape than a pair, because 0.10.0 keeps a line that it does not know. */ twins: Pair} | {folder: string});
 
-const keyOf = (item: Decision): string => 'pair' in item ? pairKey(...item.pair) : `folder ${item.folder}`;
-const lineOf = (item: Decision): string => JSON.stringify('pair' in item ? {a: item.pair[0], b: item.pair[1], no: item.no, at: item.at} : {folder: item.folder, no: item.no, at: item.at});
+const keyOf = (item: Decision): string => 'pair' in item ? pairKey(...item.pair) : 'twins' in item ? `twins ${pairKey(...item.twins)}` : `folder ${item.folder}`;
+const lineOf = (item: Decision): string => JSON.stringify('pair' in item ? {a: item.pair[0], b: item.pair[1], no: item.no, at: item.at} : 'twins' in item ? {twins: item.twins, no: item.no, at: item.at} : {folder: item.folder, no: item.no, at: item.at});
 function readLine(line: string): Decision | null {
  let raw: unknown; try { raw = JSON.parse(line); } catch { return null; }
  if (!isRecord(raw) || typeof raw.no !== 'boolean' || typeof raw.at !== 'number' || !Number.isFinite(raw.at)) return null;
- const {a, b, folder, no, at} = raw;
+ const {a, b, twins, folder, no, at} = raw;
  if (typeof a === 'string' && typeof b === 'string') return {pair: [a, b], no, at};
+ if (Array.isArray(twins) && twins.length === 2 && twins.every(id => typeof id === 'string')) return {twins: [twins[0], twins[1]], no, at};
  return typeof folder === 'string' ? {folder, no, at} : null;
 }
 /** Put one more decision to the others. At the same moment, a refusal counts: to ask again is the worse mistake. */
@@ -41,6 +42,8 @@ export class Refusals {
  private changed(): void { for (const heard of [...this.hearers]) heard(); }
 
  readonly refused = (a: string, b: string): boolean => this.all.get(pairKey(a, b))?.no === true;
+ /** The person said that these two are not one picture. It says nothing about notes that show both. */
+ readonly notTwins = (a: string, b: string): boolean => this.all.get(`twins ${pairKey(a, b)}`)?.no === true;
  /** A folder stands for the notes in it and below it, and the top of the vault for the notes that are in no folder. */
  readonly leftOut = (note: string): boolean => this.folders().some(folder => folder ? note.startsWith(`${folder}/`) : !note.includes('/'));
  folders(): string[] { return [...this.all.values()].flatMap(item => item.no && 'folder' in item ? [item.folder] : []).sort(); }
@@ -53,6 +56,7 @@ export class Refusals {
   if (JSON.stringify([...this.all]) !== before) this.changed();
  }); }
  refuse(pairs: readonly Pair[], no = true): Promise<void> { return this.decide(at => pairs.map(pair => ({pair, no, at}))); }
+ refuseTwins(pairs: readonly Pair[], no = true): Promise<void> { return this.decide(at => pairs.map(twins => ({twins, no, at}))); }
  leaveOut(folder: string, no = true): Promise<void> { return this.decide(at => [{folder, no, at}]); }
  /** A folder got another name in Obsidian. */
  follow(from: string, to: string): Promise<void> {

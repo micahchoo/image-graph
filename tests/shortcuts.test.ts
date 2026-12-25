@@ -30,6 +30,8 @@ describe('canvas shortcuts', () => {
   expect(press('d',{ctrlKey:true})).toBeNull();
  });
 
+ it('looks for twins once, also when the key is held', () => { expect(press('t')).toEqual({kind:'twins'}); expect(press('t',{repeat:true})).toBeNull(); expect(swallows({kind:'twins'})).toBe(true); });
+
  it('separates going home from the three zoom presets', () => {
   expect(press('0')).toEqual({kind:'home'});
   expect(press('0',{shiftKey:true})).toEqual({kind:'zoom',to:'reset'});

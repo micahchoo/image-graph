@@ -26,6 +26,9 @@ describe('lines for the places that a person accepted', () => {
  it('are the same records on two devices that accept the same place', async () => {
   const ids = async (a: string, b: string) => { const {store} = await world(); await store.connectPairs([wish(a, b)]); return store.getSnapshot().edges.map(edge => edge.id); }; const one = await ids(A, B); expect(one).toHaveLength(1); expect(await ids(B, A)).toEqual(one);
  });
+ it('have an arrow when one image is a part of the other, and stay for the next start', async () => {
+  const {vault, store} = await world(); await store.connectPairs([{...wish(A, B, {relation: 'part of', note: ''}), direction: 'reverse'}, wish(A, C)]); expect((await start(vault)).getSnapshot().edges.map(({source, direction}) => [source.imageId, direction]).sort()).toEqual([[A, 'none'], [A, 'reverse']]);
+ });
  it('can be made again after they were deleted', async () => { const {store} = await world(); await store.connectPairs([wish(A, B)]); await store.removeEdge(store.getSnapshot().edges[0].id); expect((await store.connectPairs([wish(A, B)])).made).toBe(1); });
  it('are refused whole when a note is away beside a copy', async () => {
   const {vault, store} = await world(); await store.ensureCompanion(A); const path = '_Image Graph/Notes/a.md', was = text(vault, 'a'); vault.put('_Image Graph/Notes/a (conflict).md', was); vault.files.delete(path); await store.followMovedNotes();
@@ -42,5 +45,11 @@ describe('a note that was renamed outside Obsidian, beside a copy of itself', ()
  it('is not guessed between two names that say nothing', async () => {
   const {vault, store} = await world(); await store.connectPairs([wish(A, B)]); const was = text(vault, 'a'); vault.files.delete('_Image Graph/Notes/a.md'); vault.put('_Image Graph/Notes/harbour.md', was); vault.put('_Image Graph/Notes/mill.md', was);
   expect((await start(vault)).notePlace(A)).toBe('_Image Graph/Notes/a.md');
+ });
+ it.each([['a blank after the dashes', (was: string) => was.replace('---\n', '--- \n')], ['properties that cannot be read', (was: string) => was.replace('---\n', '---\nmood calm\n')]])('is found with %s, and gets no second note', async (_, spoil) => {
+  const {vault, store} = await world(); await store.connectPairs([wish(A, B)]); const was = `${spoil(text(vault, 'a'))}My words.`;
+  vault.files.delete('_Image Graph/Notes/a.md'); vault.put('_Image Graph/Notes/harbour.md', was);
+  const again = await start(vault); expect(again.notePlace(A)).toBe('_Image Graph/Notes/harbour.md'); await again.connectPairs([wish(A, C)]).catch(() => undefined); await again.followMovedNotes();
+  expect(vault.files.has('_Image Graph/Notes/a.md')).toBe(false); expect(text(vault, 'harbour')).toBe(was); expect(again.notePlace(A)).toBe('_Image Graph/Notes/harbour.md');
  });
 });

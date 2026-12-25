@@ -9,6 +9,8 @@ const STEPS = 'steps', MARKS = 'marks';
 const STATES: readonly StepState[] = ['writing', 'done', 'undoing', 'undone', 'redoing'];
 /** A database that does not answer must not hold up a change to the graph. */
 const PATIENCE_MS = 3000;
+/** And one that is slow, no longer than this. */
+const SOON_MS = 150;
 
 /**
  * Steps in the device's own database, one per vault.
@@ -56,6 +58,7 @@ export class DeviceShelf implements Shelf {
  async drop(ids: readonly number[]): Promise<void> {
   await this.write(work => { for (const id of ids) { work.objectStore(STEPS).delete(id); work.objectStore(MARKS).delete(id); } });
  }
+ async soon(work: Promise<unknown>): Promise<void> { let timer = 0; await Promise.race([work, new Promise(done => { timer = window.setTimeout(done, SOON_MS); })]); window.clearTimeout(timer); }
  close(): void { void this.db?.then(db => db.close(), () => undefined); }
 
  private async write(change: (work: IDBTransaction) => void): Promise<void> {

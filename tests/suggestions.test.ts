@@ -1,10 +1,14 @@
 import {describe, expect, it} from 'vitest';
-import {answer, isOwnNote, largeText, placeText, placesIn, readPlaces, suggest, type NoteImages, type NotePlace} from '../src/suggestions';
+import {answer, isOwnNote, isTemplate, largeText, placeText, placesIn, readPlaces, shownIn, suggest, type NoteImages, type NotePlace} from '../src/suggestions';
 
 /** A note as Obsidian's cache tells it: `![[x]]` shows the image x, and a line that begins with # is a heading. */
-const note = (text: string, path = 'Diary/one.md', changed = 1): NoteImages => ({path, changed,
- headings: [...text.matchAll(/^#+ (.*)$/gm)].map(found => ({text: found[1], at: found.index})),
- images: [...text.matchAll(/!\[\[(.*?)\]\]/g)].map(found => ({id: found[1], from: found.index, to: found.index + found[0].length}))});
+const note = (text: string, path = 'Diary/one.md', changed = 1): NoteImages => {
+ const loc = (offset: number) => { const before = text.slice(0, offset).split('\n'); return {line: before.length - 1, col: before.at(-1)!.length, offset}; }, all = (what: RegExp) => [...text.matchAll(what)].map(found => ({found, position: {start: loc(found.index), end: loc(found.index + found[0].length)}}));
+ const blocks: Array<[string, RegExp]> = [['comment', /^%%\r?\n[\s\S]*?^%%$/gm], ['table', /(^\|.*\|$\n?)+/gm], ['callout', /(^>.*$\n?)+/gm], ['list', /(^(- |\d\. ).*$\n?)+/gm]];
+ return shownIn(path, changed, {headings: all(/^#+ (.*)$/gm).map(({found, position}) => ({heading: found[1], level: 1, position})), embeds: all(/!\[\[(.*?)\]\]/g).map(({found, position}) => ({link: found[1], original: found[0], position})),
+  sections: blocks.flatMap(([type, what]) => all(what).map(({position}) => ({type, position}))).sort((a, b) => a.position.start.offset - b.position.start.offset),
+  listItems: all(/^(- (\[.\] )?|\d\. ).*$/gm).map(({found, position}) => ({parent: 0, position, ...(found[2] ? {task: ' '} : {})}))}, link => link);
+};
 const setsOf = (text: string) => placesIn(note(text)).places.map(place => `${place.how}: ${place.images.join(' ')}`);
 const edge = (a: string, b: string) => ({id: `${a}${b}`, source: {imageId: a}, target: {imageId: b}, direction: 'none' as const, properties: {relation: 'near'}});
 const nobody = () => false;
@@ -20,6 +24,15 @@ describe('the places of a note', () => {
  it('know a list, a row of a table and a callout as side by side', () => {
   for (const between of [' ', '\n', '\r\n\r\n', '\n- ', ' | ', '\n> \n> ']) expect(setsOf(`![[a]]${between}![[b]]\nand some words\n![[c]]\nand some words\n![[d]]\nand some words\n![[e]]`)).toEqual(['beside: a b']);
  });
+ const apart = '\nand some words\n![[x]]\nand some words\n![[y]]\nand some words\n![[z]]';
+ it('know the cells of one row, however wide, and not the next row', () => { expect(setsOf(`| ![[a]]              | ![[b]] |\n| ![[c]] | ![[d]]        |\n\nwords${apart}`)).toEqual(['beside: a b', 'beside: c d']); });
+ it('know a task list, and name one that is long', () => {
+  expect(setsOf(`- [ ] ![[a]]\n- [x] ![[b]]\n\nwords${apart}`)).toEqual(['beside: a b']);
+  expect(placesIn(note([...'abcde'].map(name => `- [ ] ![[${name}]]`).join('\n')))).toEqual({places: [], large: true});
+ });
+ it('see a short word between two images', () => { for (const between of [' or ', '\nor ![[q]]\nno ', '\n- as ', '\n\n\n\n\n']) expect(setsOf(`![[a]]${between}![[b]]${apart}`).filter(place => place.includes('a b'))).toEqual([]); });
+ it('leave out what is in a comment', () => { expect(setsOf('%%\n![[a]]\n![[b]]\n%%\n\n![[c]] ![[d]]')).toEqual(['beside: c d']); });
+ it('are found quickly under 5,000 headings', () => { const long = note(Array.from({length: 5000}, (_, n) => `# ${n}\n![[${n}a]] ![[${n}b]]\n`).join('')), start = performance.now(); expect(placesIn(long).places).toHaveLength(5000); expect(performance.now() - start).toBeLessThan(40); });
  it('do not go over a heading', () => { expect(setsOf('![[a]]\n# B\n![[b]]')).toEqual([]); });
  it('are none in a collection, and the note is named', () => {
   const all = Array.from({length: 300}, (_, n) => `![[${n}]]`).join('\n'); expect(placesIn(note(all))).toEqual({places: [], large: true});
@@ -29,6 +42,9 @@ describe('the places of a note', () => {
  it('are read from all notes', () => {
   const run = readPlaces([() => note('![[a]] ![[b]]'), () => null, () => note('![[c]]')]); let steps = 0, step = run.next(); while (!step.done) { steps++; step = run.next(); }
   expect(steps).toBe(3); expect(step.value.places).toHaveLength(1);
+ });
+ it('are not in the forms for new notes', () => {
+  const places = ['Forms', 'Diary/day']; expect(['Forms/a.md', 'Diary/day.md', 'Forms 2/a.md', 'Diary/days.md'].map(path => isTemplate(path, places))).toEqual([true, true, false, false]);
  });
  it('are not the notes that the plugin made', () => {
   expect(isOwnNote('_Image Graph/Notes/a.md', undefined)).toBe(true); expect(isOwnNote('Words/a.md', {image_graph_id: 'img-1'})).toBe(true); expect(isOwnNote('Diary/a.md', {tags: []})).toBe(false);

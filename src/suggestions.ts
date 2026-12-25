@@ -1,12 +1,16 @@
+import type {CachedMetadata} from 'obsidian';
 import type {EdgeRecord} from './types';
 import {PLUGIN_ROOT, baseName} from './links';
 
 /** More images than this in one place are a collection, and lines between all of them say nothing. */
 export const PLACE_LIMIT = 4;
-/** As much as stands between two images of one line, one list or one row of a table. A word with its spaces is longer. */
-const BESIDE = 6;
+/** On one line, as much as a space, a comma or a sign between two images. A word with its spaces is longer. */
+const GAP = 3;
+/** As many lines as two images can be apart, when there is nothing on them. */
+const APART = 3;
 
-export interface ShownImage {id: string; from: number; to: number}
+/** `row` is the row of a table that the image is in, and `lead` how far from the start of its line it begins, without the sign of a list or a quotation. */
+export interface ShownImage {id: string; from: number; to: number; line: number; column: number; lead: number; row: boolean}
 /** What Obsidian knows of a note: its headings and the images that it shows, in order. */
 export interface NoteImages {path: string; changed: number; headings: ReadonlyArray<{text: string; at: number}>; images: readonly ShownImage[]}
 export type How = 'beside' | 'heading' | 'note';
@@ -21,15 +25,38 @@ export const pairKey = (a: string, b: string): string => a < b ? `${a} ${b}` : `
 const pairsOf = (images: readonly string[]): Pair[] => images.flatMap((a, n) => images.slice(n + 1).map(b => [a, b] as const));
 
 /**
+ * The images of a note from what Obsidian has read of it. What is in a block between `%%` is for
+ * nobody to see, so nobody put it beside anything. Obsidian does not tell of a `%%` inside a line.
+ */
+export function shownIn(path: string, changed: number, {embeds = [], headings = [], sections = [], listItems = []}: Pick<CachedMetadata, 'embeds' | 'headings' | 'sections' | 'listItems'>, idOf: (link: string) => string | undefined): NoteImages {
+ const items = new Map(listItems.map(({position, task}) => [position.start.line, {at: position.start.offset, sign: task === undefined ? 4 : 6}])), images: ShownImage[] = []; let part = 0;
+ for (const {link, position: {start, end}} of [...embeds].sort((a, b) => a.position.start.offset - b.position.start.offset)) {
+  while (part < sections.length && sections[part].position.end.offset <= start.offset) part++;
+  const section = sections[part], type = section && section.position.start.offset <= start.offset ? section.type : ''; if (type === 'comment') continue;
+  const id = idOf(link), item = items.get(start.line); if (id === undefined) continue;
+  images.push({id, from: start.offset, to: end.offset, line: start.line, column: start.col, row: type === 'table', lead: item ? Math.max(0, start.offset - item.at - item.sign) : Math.max(0, start.col - (type === 'callout' || type === 'blockquote' ? 2 : 0))});
+ }
+ return {path, changed, images, headings: headings.map(({heading, position}) => ({text: heading, at: position.start.offset}))};
+}
+/** Whether nothing that a person reads stands between two images. */
+function beside(a: ShownImage, b: ShownImage): boolean {
+ const lines = b.line - a.line, gap = b.from - a.to;
+ // The cells of a row are side by side, however wide somebody has made them. The rows are not.
+ if (a.row || b.row) return a.row && b.row && !lines;
+ // A line can end in two signs, and an empty line of a quotation has two of its own.
+ return lines ? lines <= APART && !b.lead && gap - b.column <= lines * 2 + (lines - 1) * 2 : gap <= GAP;
+}
+
+/**
  * The places of one note. The images under one heading are one place when they are few. When they are
  * many, only those that stand side by side are, because a day of screenshots is no reason for a line.
  */
 export function placesIn({path, changed, headings, images}: NoteImages): {places: NotePlace[]; large: boolean} {
  const parts = new Map<number, ShownImage[]>(), places: NotePlace[] = []; let large = false;
- for (const image of images) { const part = headings.filter(({at}) => at <= image.from).length; parts.set(part, [...parts.get(part) ?? [], image]); }
+ let part = 0; for (const image of images) { while (part < headings.length && headings[part].at <= image.from) part++; const held = parts.get(part); if (held) held.push(image); else parts.set(part, [image]); }
  for (const [part, all] of parts) {
   const heading = headings[part - 1]?.text ?? null, runs: ShownImage[][] = [];
-  for (const image of all) { const run = runs.at(-1); if (run && image.from - run.at(-1)!.to <= BESIDE) run.push(image); else runs.push([image]); }
+  for (const image of all) { const run = runs.at(-1); if (run && beside(run.at(-1)!, image)) run.push(image); else runs.push([image]); }
   const add = (shown: readonly ShownImage[], how: How) => {
    const ids = [...new Set(shown.map(({id}) => id))];
    if (ids.length > PLACE_LIMIT) large = true; else if (ids.length > 1) places.push({note: path, changed, heading, how, images: ids});
@@ -76,6 +103,8 @@ export function answer(place: Place, out: ReadonlySet<string>): {connect: Pair[]
 }
 
 /** The plugin's own notes show images too, and nobody put those together. */
+/** Where a person keeps notes that are only a form: the folders, and single notes with or without their ending. */
+export const isTemplate = (path: string, places: readonly string[]): boolean => places.some(place => path === place || path === `${place}.md` || path.startsWith(`${place}/`));
 export const isOwnNote = (path: string, front: Record<string, unknown> | undefined): boolean => path.startsWith(`${PLUGIN_ROOT}/`) || front?.image_graph_id !== undefined;
 export const folderOf = (path: string): string => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
 

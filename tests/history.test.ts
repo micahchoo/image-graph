@@ -106,3 +106,9 @@ describe('what the owner did, and how to put it back', () => {
   expect(describeWhen(now - 200 * hour, now)).toMatch(/^on .*14/); expect(describeWhen(now - 9000 * hour, now)).toContain('2025');
  });
 });
+
+it('has a step on the device before its records are written, and does not wait long for a slow one', async () => {
+ class Slow extends MemoryShelf { constructor(private readonly ms: number) { super(); } async add(step: Step) { await new Promise(done => setTimeout(done, this.ms)); await super.add(step); } async soon(work: Promise<unknown>) { await Promise.race([work, new Promise(done => setTimeout(done, 40))]); } }
+ const quick = new Slow(5), slow = new Slow(400); await new History(quick).begin('one', [move('a', 0, 40)]); expect([...quick.rows.values()].map(row => row.state)).toEqual(['writing']);
+ const start = Date.now(); await new History(slow).begin('one', [move('a', 0, 40)]); expect(Date.now() - start).toBeLessThan(300);
+});

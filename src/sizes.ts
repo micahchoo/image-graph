@@ -146,5 +146,7 @@ export class SizeIndex {
  }
 
  dispose(): void { this.disposed = true; if (this.timer !== undefined) this.doc.defaultView?.clearTimeout(this.timer); this.queue = []; this.queued.clear(); this.pending.clear(); this.images = []; }
+ /** Null until the header was read, and for a format that has none we know. */
+ of(path: string): PixelSize | null { const [width, height] = this.known.get(path) ?? [0, 0]; return width && height ? {width, height} : null; }
  get stats() { return {known: this.known.size, queued: this.queue.length, reading: this.running}; }
 }

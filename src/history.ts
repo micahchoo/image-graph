@@ -59,6 +59,8 @@ export interface Shelf {
  /** Keep the step with the text it has now. */
  cut(step: Step): Promise<void>;
  drop(ids: readonly number[]): Promise<void>;
+ /** Wait for a write, but not longer than a person would notice. */
+ soon?(work: Promise<unknown>): Promise<void>;
  close(): void;
 }
 
@@ -137,8 +139,8 @@ export class History {
   await this.open();
   const id = this.tick(), at = this.now(), step: Step = {id, label, at, state: 'writing', moved: id, when: at, text: textOf(entries)};
   this.steps.push(step); this.here.add(id);
-  // Not awaited here: it runs beside the save, and a step that never arrives costs only itself.
-  this.keep(shelf => shelf.add(step));
+  // Waited for, but not for long: an app that is stopped in the middle of the save has the step then, and a disk that is slow does not hold up the words of a person.
+  this.keep(shelf => shelf.add(step)); await this.shelf?.soon?.(this.pending);
   return step;
  }
  /** A step that touches less than it was to: only what was done can be taken back. With nothing left there was no step. */

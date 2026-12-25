@@ -295,6 +295,9 @@
 /* Suggested connections ---------------------------------------------------- */
 .modal.image-graph-suggest{width:min(760px,94vw);max-height:88vh}
 .image-graph-suggest .modal-content{display:flex;flex-direction:column;min-height:0;gap:8px;overflow:hidden}
+/* The close button floats over the title on a phone, and a file name can be long. */
+.image-graph-suggest .modal-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.is-phone .image-graph-suggest .modal-title{padding-inline:var(--size-4-12)}
 .image-graph-suggest .is-hidden{display:none}
 .image-graph-suggest-lead{margin:0;color:var(--text-muted);font-size:var(--font-ui-small)}
 .image-graph-suggest-list{flex:1 1 auto;min-height:120px;overflow-y:auto;border-block:1px solid var(--background-modifier-border)}
@@ -327,4 +330,18 @@
  .image-graph-suggest-picture,.image-graph-suggest button.image-graph-suggest-picture{width:64px;height:64px}
  .image-graph-suggest-text{flex:1 1 100%;order:1;padding-inline-start:8px}
  .image-graph-suggest-buttons button{min-height:40px}
+}
+.modal.image-graph-compare{width:min(1100px,96vw);max-height:92vh}
+.image-graph-compare .modal-content{display:flex;flex-direction:column;min-height:0;gap:8px;overflow:hidden}
+.image-graph-compare-sheet{display:grid;flex:1 1 auto;min-height:0;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;overflow-y:auto}
+.image-graph-compare-one{min-width:0;overflow-wrap:anywhere}
+.image-graph-compare-one canvas{display:block;width:100%;height:auto;margin-bottom:6px;border-radius:var(--radius-s);background:var(--background-secondary);color:var(--interactive-accent)}
+.image-graph-compare-facts{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;margin:4px 0 0;font-size:var(--font-ui-small)}
+.image-graph-compare-facts dt{color:var(--text-muted)}
+.image-graph-compare-facts dd{margin:0}
+@media(max-width:600px){
+ .image-graph-compare-sheet{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .image-graph-compare-facts{grid-template-columns:1fr;gap:0}
+ .image-graph-compare-facts dd{margin-bottom:4px}
+ .image-graph-compare .image-graph-suggest-buttons button{min-height:40px}
 }

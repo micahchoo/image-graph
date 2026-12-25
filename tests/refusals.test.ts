@@ -43,3 +43,10 @@ describe('a folder that is left out', () => {
  });
  it('can be the top of the vault, which is only the notes in no folder', async () => { const one = await start(new Vault()); await one.leaveOut(''); expect([one.leftOut('1.md'), one.leftOut('Diary/1.md')]).toEqual([true, false]); await one.leaveOut('', false); expect(one.leftOut('1.md')).toBe(false); });
 });
+
+it('of twins says nothing about notes, and lasts over a start and a version that does not know it', async () => {
+ const vault = new Vault(), one = await start(vault); await one.refuseTwins([['b', 'a']]); expect([one.notTwins('a', 'b'), one.refused('a', 'b'), one.pairs()]).toEqual([true, false, 0]);
+ // 0.10.0 reads a line with `a` and `b` as a refusal of notes, and keeps every line that it does not know.
+ expect(JSON.parse(vault.files.get(file('one'))!.text)).toEqual({twins: ['b', 'a'], no: true, at: expect.any(Number) as number});
+ const again = await start(vault); expect(again.notTwins('a', 'b')).toBe(true); await again.refuseTwins([['a', 'b']], false); expect((await start(vault)).notTwins('a', 'b')).toBe(false);
+});

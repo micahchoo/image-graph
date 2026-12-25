@@ -214,7 +214,7 @@ export class GraphStore {
       if (file.extension !== 'md' || taken.has(file.path)) continue;
       let front: Record<string, unknown> | undefined = this.app.metadataCache.getFileCache(file)?.frontmatter;
       // A note that has just arrived is on the disk before Obsidian has read it.
-      if (!front && file.path.startsWith(`${NOTES_ROOT}/`)) { try { front = await this.readFrontmatter(file); } catch { continue; } }
+      if (!front && file.path.startsWith(`${NOTES_ROOT}/`)) { try { front = await this.readFrontmatter(file); } catch (error) { if (!(error instanceof UnreadableNote)) continue; front = saidIn((await readMarked(this.app, file)).text); } }
       const id = front?.image_graph_id, image = typeof id === 'string' ? without.get(id) : undefined;
       if (image && [image.metadataPath!, this.followed.get(image.id) ?? image.metadataPath!].some(place => looksLikeCopy(place, file.path))) this.copies.set(image.id, file.path);
       else if (image && this.linkedPath(front?.image, file.path) === image.path) found.set(image.id, [...found.get(image.id) ?? [], file]);
@@ -225,7 +225,7 @@ export class GraphStore {
     for (const [id, files] of found) if (files.length === 1) this.copies.delete(id);
     let any = back || held !== this.copies.size;
     for (const [id, files] of found) {
-      if (files.length !== 1) continue;
+      if (files.length !== 1 || files[0].path === without.get(id)!.metadataPath) continue;
       const image = without.get(id)!; this.noteMoved(image); this.images.set(id, {...image, metadataPath: files[0].path});
       this.followed.set(id, this.followed.get(id) ?? image.metadataPath!); this.snapshot = undefined; any = true;
     }
@@ -943,11 +943,11 @@ export class GraphStore {
    */
   async connectPairs(wishes: readonly PairWish[]): Promise<PairsMade> { return this.mutate(async () => {
     const lines = new Set([...this.edges.values()].map(({source, target}) => pairKey(source.imageId, target.imageId))), result: PairsMade = {made: 0, had: 0, gone: 0}, made: EdgeRecord[] = [];
-    for (const {pair: [a, b], properties} of wishes) {
+    for (const {pair: [a, b], properties, direction = 'none'} of wishes) {
       const key = pairKey(a, b), id = `together-${key.replace(' ', '-')}`;
       if ([a, b].some(end => { const image = this.images.get(end); return !image || image.missing; })) { result.gone++; continue; }
       if (lines.has(key)) { result.had++; continue; }
-      const edge: EdgeRecord = {id: this.edges.has(id) || this.damage.file('edges', id) ? this.freshId('edges') : id, source: {imageId: a}, target: {imageId: b}, direction: 'none', properties: clone(properties)};
+      const edge: EdgeRecord = {id: this.edges.has(id) || this.damage.file('edges', id) ? this.freshId('edges') : id, source: {imageId: a}, target: {imageId: b}, direction, properties: clone(properties)};
       validateRecord('edges', edge, true); lines.add(key); made.push(edge);
     }
     if (!made.length) return result;
@@ -1394,6 +1394,11 @@ function readable(properties: Record<string, unknown>): Properties {
 }
 /** Properties that are there and that Obsidian could not read. For two lines `---` with nothing between them it gives none too, and those are no properties. */
 function unreadable({frontmatter, sections}: CachedMetadata): boolean { const first = sections?.[0]; return !frontmatter && first?.type === 'yaml' && first.position.end.line - first.position.start.line > 1; }
+/** Whose note it is, from the lines as they stand, when the properties around them cannot be read. It is enough to find the note again, and nothing is written on the strength of it. */
+function saidIn(text: string): Record<string, unknown> {
+ const head = text.match(/^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^---[ \t]*\r?$/m)?.[1] ?? '', value = (key: string) => { const found = [...head.matchAll(new RegExp(`^${key}:[ \\t]*(["']?)(.*?)\\1[ \\t]*\\r?$`, 'gm'))]; return found.length === 1 ? found[0][2] : undefined; };
+ return {image_graph_id: value('image_graph_id'), image: value('image')};
+}
 /** Whether a note says that it is of an image, and not of this one. */
 function ofAnother(front: Record<string, unknown> | null | undefined, id: string): boolean { const owner = front?.image_graph_id; return typeof owner === 'string' && owner !== id; }
 function yamlScalar(value: string): string { return JSON.stringify(value); }

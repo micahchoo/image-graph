@@ -9,7 +9,7 @@ export type Command=
  |{kind:'mode';mode:'rect'|'polygon'|'move'}
  |{kind:'connect'}|{kind:'explore'}|{kind:'expand'}|{kind:'pin'}|{kind:'properties'}
  |{kind:'home'}|{kind:'zoom';to:'reset'|'all'|'selection'}
- |{kind:'arrange'}|{kind:'save'}|{kind:'open'}|{kind:'find'}|{kind:'describe'}|{kind:'suggest'}|{kind:'finish'}|{kind:'delete'}|{kind:'menu'}|{kind:'help'}|{kind:'undo'}|{kind:'redo'}
+ |{kind:'arrange'}|{kind:'save'}|{kind:'open'}|{kind:'find'}|{kind:'describe'}|{kind:'suggest'}|{kind:'twins'}|{kind:'finish'}|{kind:'delete'}|{kind:'menu'}|{kind:'help'}|{kind:'undo'}|{kind:'redo'}
  |{kind:'nudge';dx:number;dy:number;far:boolean};
 
 const ARROWS:Record<string,[number,number]>={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
@@ -59,6 +59,7 @@ export function commandFor(event:KeyboardEvent):Command|null{
   case'd':return event.repeat?null:{kind:'describe'};
   case'a':return event.repeat?null:{kind:'arrange'};
   case'n':return event.repeat?null:{kind:'suggest'};
+  case't':return event.repeat?null:{kind:'twins'};
   case'0':return{kind:'home'};
   case'enter':return{kind:'finish'};
   case'delete':case'backspace':return{kind:'delete'};
@@ -71,7 +72,7 @@ export function commandFor(event:KeyboardEvent):Command|null{
 /** Commands that must not also reach Obsidian. */
 export function swallows(command:Command):boolean{
  return command.kind==='nudge'||command.kind==='delete'||command.kind==='menu'||command.kind==='help'||command.kind==='zoom'
-  ||command.kind==='undo'||command.kind==='redo'||command.kind==='save'||command.kind==='open'||command.kind==='find'||command.kind==='describe'||command.kind==='suggest';
+  ||command.kind==='undo'||command.kind==='redo'||command.kind==='save'||command.kind==='open'||command.kind==='find'||command.kind==='describe'||command.kind==='suggest'||command.kind==='twins';
 }
 
 /** The panel `?` opens. Every row names a key this file answers. */
@@ -101,6 +102,7 @@ export const SHORTCUTS:Array<{group:string;rows:Array<[string,string]>}>=[
   ['M','Move images · drag one to carry the whole selection'],
   ['Drag a grip','Resize the selected region'],
   ['N','Look at the connections that your notes suggest'],
+  ['T','Find the twins of the selected image, or of every image when not one is selected'],
   ['I','Open properties'],
  ]},
  {group:'Describe',rows:[

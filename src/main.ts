@@ -35,14 +35,17 @@ import {Drafts} from './drafts';
 import {ExplorationNotes,listNames} from './explorations';
 import {FindIndex, SlicedReading} from './find-index';
 import {Refusals, REFUSALS_ROOT} from './refusals';
-import {isOwnNote, readPlaces, type NoteImages, type NotePlaces} from './suggestions';
+import {Twins} from './twins';
+import {twinSource} from './twin-source';
+import {isOwnNote, isTemplate, readPlaces, shownIn, type NoteImages, type NotePlaces} from './suggestions';
 import type {NoteFacts} from './facts';
 import {findBlock} from './saved-exploration';
 import {LeftExplorations,SleepingTabs,type Kept} from './exploration-session';
 import {idsByPath, isCatalogImage} from './catalog';
+import {isRecord} from './properties';
 import {extractionPath, findExtractionPosition, regionCrop} from './extraction';
 import {detached} from './dom';
-import {newId, type GraphHost, type ImageRecord, type PairWish, type RegionRecord, type EdgeRecord, type NoteFront, type Properties, type PropertyChange, type PropertyValue, type ViewFrame} from './types';
+import {newId, type GraphHost, type ImageRecord, type PairWish, type ImageFacts, type RegionRecord, type EdgeRecord, type NoteFront, type Properties, type PropertyChange, type PropertyValue, type ViewFrame} from './types';
 
 /** One answer to what is an image: the catalog's. A TIFF the catalog held was refused here until 2026-09-21. */
 const isImage=isCatalogImage;
@@ -68,6 +71,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  findIndex!:FindIndex;
  noteImages!:SlicedReading<NotePlaces>;
  refusals!:Refusals;
+ twins!:Twins;
  /** The newest one that was left. */
  get left():Kept|null{return this.leftOnes.list[0]??null;}
  private listeners=new Set<()=>void>();
@@ -126,6 +130,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    * Obsidian's main thread never came back. Its own channel, and delivered late. */
   this.jobs=new Jobs(()=>this.notifyJobs());
   this.overviewCache=new OverviewAtlas(this.app,this.app.workspace.containerEl.ownerDocument,this.jobs);
+  this.twins=new Twins(twinSource(this.app,this.window,{images:()=>this.getSnapshot().images,atlas:this.overviewCache,jobs:this.jobs}));
   // Not awaited: the graph opens whether or not the undo history does.
   void this.store.openHistory();
   await this.store.load();
@@ -169,6 +174,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.registerEvent(this.app.workspace.on('quit',tasks=>{this.leaving=true;/* A database that hangs must not hold Obsidian. */tasks.add(()=>Promise.race([this.drafts.flush(),new Promise<void>(done=>{this.window.setTimeout(done,3000);})]));tasks.add(()=>this.store.fileNamesakes().catch(()=>undefined).then(()=>this.store.flush()));}));
   this.addCommand({id:'describe-images',name:'Write a property on the images',callback:()=>this.run(async()=>(await this.openGraph()).describe())});
   this.addCommand({id:'suggest-connections',name:'Look at the connections that your notes suggest',callback:()=>this.run(async()=>(await this.openGraph()).suggestConnections())});
+  this.addCommand({id:'find-twins',name:'Find images you have more than once',callback:()=>this.run(async()=>(await this.openGraph()).findTwins(null))});
+  this.addCommand({id:'find-twins-of-active-image',name:'Find the twins of the active image',checkCallback:(checking)=>{const file=this.app.workspace.getActiveFile();if(!file||!isImage(file.path))return false;if(!checking)this.run(()=>this.twinsAt(file.path));return true;}});
   this.addCommand({id:'explore-relation',name:'Explore every connection of one relation',callback:()=>this.run(async()=>(await this.openGraph()).exploreRelationPicker())});
   this.addCommand({id:'open-exploration',name:'Open a saved exploration',callback:()=>this.run(async()=>(await this.openGraph()).pickExploration())});
   this.addCommand({id:'save-exploration',name:'Save this exploration',checkCallback:(checking)=>{const view=this.app.workspace.getActiveViewOfType(ImageGraphView);if(!view?.exploring)return false;if(!checking)view.saveExploration();return true;}});
@@ -186,6 +193,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    if(file instanceof TFile&&this.explorations.isNote(file)){menu.addItem(item=>item.setTitle('Open in image graph').setIcon('bookmark').onClick(()=>this.run(async()=>(await this.openGraph()).openNote(file.path))));return;}
    if(!(file instanceof TFile)||!isImage(file.path))return;
    menu.addItem(item=>item.setTitle('Find in image graph').setIcon('search').onClick(()=>this.run(()=>this.revealPath(file.path))));
+   menu.addItem(item=>item.setTitle('Find the twins of this image').setIcon('copy').onClick(()=>this.run(()=>this.twinsAt(file.path))));
    menu.addItem(item=>item.setTitle('Explore image connections').setIcon('compass').onClick(()=>this.run(async()=>{const view=await this.openGraph();const image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.exploreImage(image.id);})));
   }));
   // A value in a note is known here when Obsidian has read the note, which is after the note was written.
@@ -314,7 +322,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   }catch(error){const message=errorMessage(error);if(message!==this.annotationWarning){this.annotationWarning=message;say(`Image Graph: ${message}`,{ms:8000});}}
  }
  private run(action:()=>Promise<unknown>){void action().catch(error=>say(`Image Graph: ${errorMessage(error)}`,{ms:8000}));}
- private changed(){if(this.alive){const images=this.getSnapshot().images;this.overviewCache?.sync(images);this.sizes?.sync(images);this.findIndex.changed();this.noteImages.changed();for(const listener of this.listeners)listener();}}
+ private changed(){if(this.alive){const images=this.getSnapshot().images;this.overviewCache?.sync(images);this.sizes?.sync(images);this.findIndex.changed();this.noteImages.changed();this.twins.changed();for(const listener of this.listeners)listener();}}
  getSnapshot(){return this.store.getSnapshot();}
  private noteFacts(image:ImageRecord):NoteFacts{
   const note=this.store.noteOf(image);if(note.state!=='read')return{state:note.state};
@@ -323,12 +331,20 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  connectPairs(wishes:readonly PairWish[]){return this.store.connectPairs(wishes);}
  /** The images of the graph that each note of the person shows, as Obsidian has read the note. */
  private *shownInNotes():Generator<()=>NoteImages|null>{
-  const {metadataCache}=this.app,ids=new Map(this.getSnapshot().images.flatMap(image=>image.missing?[]:[[image.path,image.id] as const]));
+  const {metadataCache}=this.app,ids=new Map(this.getSnapshot().images.flatMap(image=>image.missing?[]:[[image.path,image.id] as const]));void this.readTemplates();
   for(const file of this.app.vault.getMarkdownFiles())yield()=>{
-   const cache=metadataCache.getFileCache(file);if((cache?.embeds?.length??0)<2||isOwnNote(file.path,cache?.frontmatter))return null;
-   return{path:file.path,changed:file.stat.mtime,headings:(cache?.headings??[]).map(({heading,position})=>({text:heading,at:position.start.offset})),
-    images:(cache?.embeds??[]).flatMap(({link,position})=>{const id=ids.get(metadataCache.getFirstLinkpathDest(getLinkpath(link),file.path)?.path??'');return id===undefined?[]:[{id,from:position.start.offset,to:position.end.offset}];})};
+   const cache=metadataCache.getFileCache(file);if(!cache?.embeds||cache.embeds.length<2||isOwnNote(file.path,cache.frontmatter)||isTemplate(file.path,this.templates))return null;
+   return shownIn(file.path,file.stat.mtime,cache,link=>ids.get(metadataCache.getFirstLinkpathDest(getLinkpath(link),file.path)?.path??''));
   };
+ }
+ /** Where the forms for notes are. Obsidian and Templater keep that in files of their own, and none of them tells when it changes. */
+ private templates:string[]=[];
+ private async readTemplates(){
+  const {adapter,configDir}=this.app.vault,places:string[]=[];
+  for(const [file,key] of [['templates.json','folder'],['daily-notes.json','template'],['plugins/templater-obsidian/data.json','templates_folder']] as const){
+   try{const path=`${configDir}/${file}`;if(!await adapter.exists(path))continue;const raw:unknown=JSON.parse(await adapter.read(path)),place=isRecord(raw)&&typeof raw[key]==='string'?raw[key].replace(/^\/+|\/+$/g,''):'';if(place)places.push(place);}catch{/* A setting that cannot be read leaves nothing out. */}
+  }
+  if(places.join('\n')!==this.templates.join('\n')){this.templates=places;this.noteImages.changed();}
  }
  /** A name for this device, for the one file of refusals that it writes. */
  private device():string{const held:unknown=this.app.loadLocalStorage(DEVICE_KEY);if(typeof held==='string'&&/^[\w-]+$/.test(held))return held;const made=newId('device');this.app.saveLocalStorage(DEVICE_KEY,made);return made;}
@@ -345,7 +361,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  overviewThumbnail(image:ImageRecord,ready:()=>void){return this.overviewCache.get(image,ready);}
  jobState(){return this.jobs?.current??null;}
  stopJobs(){this.jobs?.stop();}
- resumeJobs(){this.jobs?.resume();this.overviewCache?.sync(this.getSnapshot().images);this.sizes?.sync(this.getSnapshot().images);}
+ resumeJobs(){if(!this.jobs?.stopped)return;this.jobs.resume();this.overviewCache?.sync(this.getSnapshot().images);this.sizes?.sync(this.getSnapshot().images);}
  async updateImage(image:ImageRecord){await this.store.upsertImage(image);}
  async updateImages(images:readonly ImageRecord[]){await this.store.upsertImages(images);}
  async unpinImages(ids?:readonly string[]){return this.store.unpinImages(ids);}
@@ -415,6 +431,17 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   return file.path;
  }
  showInExplorer(imageId:string):void{const image=this.getSnapshot().images.find(i=>i.id===imageId),file=image&&this.app.vault.getAbstractFileByPath(image.path);if(file instanceof TFile)mirrorInExplorer(this.app,file);}
+ private async twinsAt(path:string):Promise<void>{
+  const view=await this.openGraph(),image=this.getSnapshot().images.find(i=>i.path===path);
+  if(!image){say('That image is not in the graph yet. It is added when the catalog next refreshes.');return;}
+  view.findTwins(image.id);
+ }
+ imageFacts(image:ImageRecord):ImageFacts|null{
+  const file=this.app.vault.getAbstractFileByPath(image.path);if(!(file instanceof TFile))return null;
+  const {metadataCache}=this.app,notes=Object.entries(metadataCache.resolvedLinks).filter(([note,links])=>links[image.path]&&!isOwnNote(note,metadataCache.getCache(note)?.frontmatter)).length;
+  return{pixels:this.sizes.of(image.path),bytes:file.stat.size,changed:file.stat.mtime,notes};
+ }
+ pixelsOf(image:ImageRecord):number{const size=this.sizes.of(image.path);return size?size.width*size.height:0;}
  private async revealPath(path:string):Promise<void>{
   const view=await this.openGraph(),image=this.getSnapshot().images.find(i=>i.path===path);
   if(!image){say('That image is not in the graph yet. It is added when the catalog next refreshes.');return;}

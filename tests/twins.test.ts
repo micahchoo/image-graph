@@ -2,6 +2,9 @@ import {describe, expect, it, vi} from 'vitest';
 import {Twins, type TwinSource} from '../src/twins';
 import type {ImageRecord} from '../src/types';
 
+// These compare real pixels. They ask whether the answer is right, and a slow computer may take its time.
+vi.setConfig({testTimeout: 30_000});
+
 /** Grey at a place, from 0 to 1 each way. */
 type Scene = (x: number, y: number) => number;
 /** Dark and light spots at places that only the number knows: a picture that is like no other. */

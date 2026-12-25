@@ -50,3 +50,16 @@ it('of twins says nothing about notes, and lasts over a start and a version that
  expect(JSON.parse(vault.files.get(file('one'))!.text)).toEqual({twins: ['b', 'a'], no: true, at: expect.any(Number) as number});
  const again = await start(vault); expect(again.notTwins('a', 'b')).toBe(true); await again.refuseTwins([['a', 'b']], false); expect((await start(vault)).notTwins('a', 'b')).toBe(false);
 });
+
+describe('images that are kept by their ids alone', () => {
+ const about = async (vault: Vault, device = 'one') => { const heard: string[][] = [], refusals = new Refusals(appOn(vault), device, at, async ids => { expect(vault.files.has(file(device))).toBe(false); heard.push([...ids].sort()); }); await refusals.load(); return {refusals, heard}; };
+ const A = 'img-0123456789abcdef', B = 'img-fedcba9876543210';
+ it('are told before the refusal is written, also for a refused arrow of a Canvas', async () => {
+  for (const act of [(r: Refusals) => r.refuse([[A, B]]), (r: Refusals) => r.refuseTwins([[A, B]]), (r: Refusals) => r.refuseSaid([`${A} > ${B} seen from`])]) { const {refusals, heard} = await about(new Vault()); await act(refusals); expect(heard).toEqual([[A, B]]); }
+ });
+ it('are known at a start only from what this device refused, because the data of another can still be on its way', async () => {
+  const vault = new Vault(); await (await start(vault)).refuse([[A, B], ['a', 'b']]); const again = await start(vault), other = await start(vault, 'two');
+  expect([...again.own()].sort()).toEqual([A, B, 'a', 'b'].sort()); expect(other.refused(A, B)).toBe(true); expect([...other.own()]).toEqual([]);
+  await again.refuse([[A, B]], false); expect([...again.own()].sort()).toEqual(['a', 'b']);
+ });
+});

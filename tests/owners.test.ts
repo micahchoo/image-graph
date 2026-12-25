@@ -234,6 +234,27 @@ describe('what an earlier release makes of the records', () => {
   const {vault, store} = await world(); await rename(vault, store, 'b.png', 'A1.png'); await store.flush(); vault.put('b.png');
   const next = await start(vault); await next.fileNamesakes(); expect(idIn08(vault, 'b.png')).not.toBe(B);
  });
+ it('keeps two pictures apart whose names differ only in an emoji, also when the one is gone', async () => {
+  for (const [kept, gone] of [['👍.png', '👎.png'], ['👎.png', '👍.png']] as const) {
+   const vault = new Vault(); for (const name of ['👍.png', '👎.png', 'x.png']) vault.put(name); const store = await start(vault);
+   const ids = [idAt(store, kept), idAt(store, gone)]; expect(new Set(ids).size).toBe(2); expect(ids).toContain(stableId('👍.png')); expect(ids).not.toContain(undefined);
+   await store.fileKeptById(new Set([ids[0]!])); vault.files.delete(gone); const next = await start(vault); expect(idAt(next, kept)).toBe(ids[0]);
+  }
+ });
+ it('keeps the id of a picture that a person refused something about, when one with the same first id comes later', async () => {
+  for (const [first, later] of [['👍.png', '👎.png'], ['👎.png', '👍.png'], ['👩‍👩‍👧.png', '👩‍👩‍👦.png']] as const) {
+   const vault = new Vault(); for (const name of [first, 'x.png']) vault.put(name); const store = await start(vault), id = idAt(store, first)!;
+   await store.fileKeptById(new Set([id, idAt(store, 'x.png')!])); expect(records(vault).map(image => image.path)).toEqual([first]);
+   vault.put(later); const next = await start(vault); expect(idAt(next, first)).toBe(id); expect(idAt(next, later)).not.toBe(id);
+  }
+ });
+ it('writes nothing at a start for pictures with one first id, because the data can still be on its way', async () => {
+  const vault = new Vault(); for (const name of ['👍.png', '👎.png', 'x.png']) vault.put(name); const store = await start(vault); await store.fileNamesakes(); expect(records(vault)).toEqual([]);
+ });
+ it('gives pictures with one first id the ids that 0.12.0 gave them', async () => {
+  const names = ['😀.png', '😁.png', '😂.png'], vault = new Vault(); for (const name of names) vault.put(name); const store = await start(vault);
+  expect(names.map(name => idAt(store, name))).toEqual([stableId('😀.png\n3'), stableId('😀.png\n2'), stableId('😀.png')]);
+ });
  it('writes no record for any other new picture', async () => {
   const {vault, store} = await world(); vault.put('new.png'); await store.refreshCatalog(); await store.fileNamesakes(); expect(records(vault).some(image => image.path === 'new.png')).toBe(false);
  });

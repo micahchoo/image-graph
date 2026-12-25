@@ -145,7 +145,7 @@ export class CanvasRenderer {
   const ring = (r: Rect, style: string, width: number) => { ctx.strokeStyle = style; ctx.lineWidth = width / s; ctx.strokeRect(r.x, r.y, r.width, r.height); };
   const outline = (id: string, r: Rect) => {
    if (scene.selectedImages.has(id)) ring(r, palette.picked, many ? 1.5 : 2);
-   else if (scene.exploration?.isRoot(id)) ring(r, palette.accent, 2);
+   else if (scene.exploration?.isMarked(id)) ring(r, palette.accent, 2);
    else if (id === hovered?.imageId) { ctx.globalAlpha = .55; ring(r, palette.accent, 1.5); ctx.globalAlpha = 1; }
   };
 
@@ -242,7 +242,7 @@ export class CanvasRenderer {
   if (!scene.spatial().query(box).length && !taken.some(other => overlaps(box, other))) {
    ctx.fillText(text, r.x, box.y + 13 / s); taken.push(box);
   }
-  if (scene.exploration?.isRoot(id) && !scene.groups.length) {
+  if (scene.exploration?.isMarked(id) && !scene.groups.length) {
    const badge = 'Starting image', width = ctx.measureText(badge).width + 12 / s;
    const at = {x: r.x, y: r.y - 25 / s, width, height: 20 / s};
    taken.push(at);

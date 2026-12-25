@@ -338,6 +338,37 @@
  .image-graph-suggest-plain .image-graph-suggest-text{order:0}
  .image-graph-suggest-buttons button{min-height:40px}
 }
+/* How two images connect -------------------------------------------------- */
+.modal.image-graph-ways{height:min(88vh,760px)}
+.image-graph-ways .modal-content{flex:1}
+.image-graph-ways-pair{display:flex;flex:none;gap:8px;padding:3px}
+.image-graph-ways-pair>button{flex:1 1 0;min-width:0;height:auto;min-height:56px;padding:4px 8px;justify-content:flex-start;gap:8px;white-space:normal;text-align:start;overflow-wrap:anywhere}
+.image-graph-ways-pair>button>span{min-width:0}
+.image-graph-ways-pair canvas{flex:none;width:48px;height:48px}
+.image-graph-ways-way{padding:4px 0;border-bottom:1px solid var(--background-modifier-border)}
+.image-graph-ways-way>summary{padding:8px 4px;cursor:pointer;overflow-wrap:anywhere}
+.image-graph-ways-way>summary>.image-graph-suggest-sub{display:block;padding-inline-start:16px}
+.image-graph-ways-steps{padding:0 4px 8px 16px}
+.image-graph-ways-image{display:flex;align-items:center;gap:8px}
+.image-graph-ways-image>button{display:flex;align-items:center;gap:8px;max-width:100%;height:auto;min-height:44px;padding:2px 8px 2px 2px;border:0;background:transparent;box-shadow:none;white-space:normal;text-align:start;overflow-wrap:anywhere}
+.image-graph-ways-image>button:hover{background:var(--background-modifier-hover)}
+.image-graph-ways-image canvas{flex:none;width:40px;height:40px}
+.image-graph-ways-step{margin-inline-start:21px;border-inline-start:2px solid var(--interactive-accent)}
+/* No line is there, so it does not look like one. */
+.image-graph-ways-step.is-guess,.image-graph-ways-steps.is-guess{border-inline-start:2px dashed var(--text-faint)}
+.image-graph-ways-steps.is-guess{margin:0 4px 8px 21px;padding:0}
+.image-graph-ways-line{display:flex;gap:8px;padding:6px 8px}
+.image-graph-ways-line>div{min-width:0;overflow-wrap:anywhere}
+.image-graph-ways-line.is-guess{color:var(--text-muted)}
+.image-graph-ways-sign{flex:none;width:1.2em;text-align:center;color:var(--text-muted)}
+.image-graph-ways-word{font-weight:var(--font-medium)}
+.image-graph-ways button.image-graph-ways-origin{height:auto;min-height:26px;margin:4px 8px 0 0;padding:2px 8px;font-size:var(--font-ui-smaller);white-space:normal;text-align:start}
+.image-graph-ways-about{margin:12px 4px 8px;color:var(--text-muted);font-size:var(--font-ui-small)}
+.image-graph-ways-offer{display:flex;align-items:center;gap:8px}
+.image-graph-ways-offer canvas{flex:none;width:40px;height:40px}
+@media(max-width:600px){
+ .image-graph-ways button.image-graph-ways-origin{min-height:36px}
+}
 .modal.image-graph-compare{width:min(1100px,96vw);max-height:92vh}
 .image-graph-compare .modal-content{display:flex;flex-direction:column;min-height:0;gap:8px;overflow:hidden}
 .image-graph-compare-sheet{display:grid;flex:1 1 auto;min-height:0;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;overflow-y:auto}

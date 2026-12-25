@@ -1,3 +1,33 @@
+# 0.13.0
+
+Show how any two images connect.
+
+- You remember two images and ask how they belong together. When they were more than three steps apart, you had to open one image after the other until the second one came up. Now select the two and press `W`, or select **Ways** in the toolbar. The menu of an image, the menu of an image file, and the command **Show how two images connect** have it too. With one image or none selected, you choose the others by name.
+- The window shows the shortest way, step by step: the image, the words of the line, the next image. Two images with two lines between them show both. If a line was made from a note or a Canvas, a button opens that note or Canvas. If you renamed or deleted it since, the button says that it is not there any more.
+- A way can go against an arrow, because a line belongs to both of its images. The step then says so, and says from which image to which the arrow goes. The title of the way counts these steps.
+- There can be up to three ways. No two of them have an image between in common, so each one is another reason. The window also says if there are more.
+- When no line joins the two, the window says so, says how many lines were looked at, and how many images the lines from each of the two lead to.
+- It then looks at what you wrote and did not draw: images that a note shows together, and a property or a tag that two images share. Such a step is called a guess, has a dashed line and a question mark, and is never in the graph. Select **Draw a line** at a step to make it a connection. Undo takes it back.
+- **Show in the graph** gives you only the images of the ways, each way in a row. Move them, press `S` to save them, or save them as a Canvas. **Copy as text** makes a list with links for a note.
+- An exploration that starts from several images can now show **Only these**, without their neighbors. The choice is in the list with the hops.
+- It works without AI, and nothing is sent.
+
+Limits:
+
+- The shortest way comes first, also when a longer one says more. Of two ways with the same number of steps, the one whose lines have words comes first, and then the one past images with few lines.
+- A guess uses places in a note with two to four images, and values and tags that 2 to 40 images have. A way has three guesses at most. What you refused is left out, and so are the folders that you left out of **Suggested**. Images that only look the same are not used: ask **Twins**.
+- A line between two regions of one image is no step between two images.
+- The web shows 150 images. Ways with more images open in Groups.
+
+Also corrected:
+
+- Two images whose names differ only in an emoji, such as `👍.png` and `👎.png`, could change their places in the data. When the first one was deleted or renamed, or the second one came later, the second could get what you had refused about the first. From now on, a refusal also writes down which image it is about. For what you refused with an older version, the first start of 0.13.0 does this, on the device where you refused it. All images keep the ids that they have. One case is left: if such an image was added, deleted or renamed after a refusal in an older version, and Obsidian was started again or 0.13.0 came only then, the refusal can already be at the other image. The graph cannot know this. Refuse it again at the right image.
+- With two such names, a device that started before a sync had brought the data wrote a data file of its own. The sync could then take that file for the newer one, and lose the new names of other images. Now the device writes nothing.
+- A button that opens the note of a suggestion, of a region or of a saved exploration made an empty file when that note was gone. Now it says that the note is not there. The button of a Canvas does the same.
+- When the graph first saw two such images at the same moment, it could show only one of them until the next change in the vault.
+
+Your data files have the same form as before, and 0.12.0 can open them. 0.12.0 does not know **Only these**: it shows such a saved exploration with the neighbors, one hop out. Tested in a desktop vault and in phone emulation. No screen reader and no real phone was used.
+
 # 0.12.0
 
 Turn a Canvas into connections.

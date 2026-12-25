@@ -105,6 +105,19 @@ export class Exploration {
  }
 
  /**
+  * Ways from one image to another, and nothing else: each way is a row, between the two images that
+  * all of them join. The lines are what the graph has between these images, as everywhere.
+  */
+ static fromWays(snapshot: GraphSnapshot, ways: ReadonlyArray<readonly string[]>, savedCamera: Camera | null): Exploration | null {
+  const known = new Set(snapshot.images.map(image => image.id)), asked = [...new Set(ways.flat())].filter(id => known.has(id));
+  if (!asked.length) return null;
+  const next = new Exploration(asked, null, neighborhoodFrom(snapshot, asked, 0, new Set()), savedCamera); next.depth = 0;
+  for (const [id, at] of wayPlaces(ways)) if (known.has(id)) next.web.set(id, {...at, width: 1, height: 1});
+  if (asked.length > EXPLORE_LIMIT) next.arrange = 'groups';
+  return next;
+ }
+
+ /**
   * Everything one relation joins. There is no starting image and no hop count: a relation is
   * a shape the whole vault has, not a view from one picture. Null when it joins nothing, so
   * the caller can say so and leave the current view standing.
@@ -229,10 +242,13 @@ export class Exploration {
   * they were answers to it. Leaving them would make two hops show more than three did.
   */
  setDepth(depth: number): void {
-  this.depth = Math.max(1, Math.min(3, Math.floor(depth) || 1));
+  this.depth = Math.max(this.least, Math.min(3, Math.floor(Number.isFinite(depth) ? depth : 1)));
   this.expanded.clear();
   this.reask = true;
  }
+
+ /** Several images can be looked at alone, and one alone has no lines. */
+ get least(): 0 | 1 { return this.roots.length > 1 || this.depth === 0 ? 0 : 1; }
 
  /** Reach one hop past the depth, for this image only. A relation has no hops to reach past. */
  expand(imageId: string): void {
@@ -246,6 +262,8 @@ export class Exploration {
 
  /** A starting picture: ringed on the canvas, and never the far end of a path. */
  isRoot(imageId: string): boolean { return this.roots.includes(imageId); }
+ /** Whether the canvas marks it as a start. When only the starting images are there, a mark on each of them says nothing. */
+ isMarked(imageId: string): boolean { return this.depth > 0 && this.isRoot(imageId); }
 
  /**
   * The anchor is the subject, so it is never moved, nudged, laid out or pinned. With several
@@ -308,6 +326,21 @@ export class Exploration {
   this.renamedRelation = !graph.ids.length && snapshot.edges.some(edge => had.has(fingerprint(edge.id)));
   return this.renamedRelation ? joinedBy(snapshot, edge => had.has(fingerprint(edge.id)), limit, prefer) : graph;
  }
+}
+
+/** From one corner of an image to the same corner of the next, with room for the word of a line between them. */
+const WAY_PITCH = {x: 460, y: 560}, WAY_WIDE = 8;
+/** Where the images of some ways stand: the first and the last image at the two ends, and each way in rows of its own between them. */
+export function wayPlaces(ways: ReadonlyArray<readonly string[]>): Map<string, Point> {
+ const places = new Map<string, Point>(), wide = Math.min(WAY_WIDE, Math.max(0, ...ways.map(way => way.length - 2))); let row = 0;
+ for (const way of ways) {
+  const between = way.slice(1, -1), across = Math.min(WAY_WIDE, between.length), indent = (wide - across) / 2;
+  for (const [n, id] of between.entries()) places.set(id, {x: (1 + indent + n % WAY_WIDE) * WAY_PITCH.x, y: (row + Math.floor(n / WAY_WIDE)) * WAY_PITCH.y});
+  row += Math.max(1, Math.ceil(between.length / WAY_WIDE));
+ }
+ const first = ways[0]?.[0], last = ways[0]?.at(-1), middle = (row - 1) / 2 * WAY_PITCH.y;
+ if (first !== undefined && last !== undefined) { places.set(first, {x: 0, y: middle}); places.set(last, {x: (1 + wide) * WAY_PITCH.x, y: middle}); }
+ return places;
 }
 
 /** The first half of a mark is which record it is, the second half what the record says. */

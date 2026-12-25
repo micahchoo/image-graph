@@ -172,6 +172,17 @@ Many properties: src/note-property.ts adds one property or takes it out, with no
 - A step keeps the text of the added property, not the note. Undo compares the property as it stands in each note, leaves and names the ones that differ, and cuts them out of the step. A step that was stopped is cut to what was done.
 - Undo never deletes a note.
 
+Ways between two images:
+- src/ways.ts is pure. `Net` is the graph at one snapshot; `ways` answers from lines, `guesses` also from clues, and `reach` counts what the lines lead to. One search does all: the fewest guesses, then the fewest steps, then the dullness, then the number of the image. It starts from the smaller id, so both orders give one answer.
+- Each next way is a new search without the images between of the ways before. This is what makes “each other way goes past an image of these” true. A change of the search must keep tests/ways.test.ts, which compares it with a slow walk of every way (`SEED=5 npx vitest run tests/ways.test.ts`).
+- src/ways-text.ts has every sentence. “No line joins them” may only be said when no data file is damaged.
+- src/ways-modal.ts draws, and only the button of a guess writes. A guess never goes into the graph, also not in Show in the graph.
+- `Exploration.fromWays` is an exploration with depth 0, which any exploration from several images can have.
+
+Ids of images: catalog.ts#stableId reads one half of an emoji, so some paths have one hash. Never repair the hash, because the ids are in the data of people. A refusal keeps only ids, so store.ts#fileKeptById writes a record for the image before the refusal is written, and the record holds the id at its picture. At a start it does so only for what this device refused itself (`Refusals.own`). Never write records at a start for any other reason: a device whose data has not come yet makes a newer file, and a sync then replaces the full one with it.
+
+src/open-note.ts#openNote is the only caller of `openLinkText`, because Obsidian makes an empty file for a link that leads to none.
+
 Shortcuts module src/shortcuts.ts exports Command, commandFor, swallows and SHORTCUTS:
 - commandFor maps a KeyboardEvent to a Command; view.ts#obey switches over it exhaustively, so a new Command must be handled.
 - SHORTCUTS is the `?` panel. A new key needs a row there as well as a branch in obey.

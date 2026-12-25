@@ -14,6 +14,9 @@ import {FindPanel} from './find-panel';
 import {findNews} from './find-news';
 import {SuggestModal} from './suggest-modal';
 import {TwinModal} from './twin-modal';
+import {WaysModal} from './ways-modal';
+import {openNote} from './open-note';
+import type {Way} from './ways';
 import {BoardModal} from './board-modal';
 import {DescribeBar} from './describe-bar';
 import {readingOrder} from './describing';
@@ -250,6 +253,7 @@ export class ImageGraphView extends ItemView {
   button(bar,'Describe',()=>this.describe()).setAttribute('aria-label','Write a property on the images');
   button(bar,'Suggested',()=>this.suggestConnections()).setAttribute('aria-label','Look at the connections that your notes suggest');
   button(bar,'Twins',()=>this.findTwins()).setAttribute('aria-label','Find images that look the same');
+  button(bar,'Ways',()=>this.showWays()).setAttribute('aria-label','Show how two images connect');
   button(bar,'Saved',()=>this.pickExploration()).setAttribute('aria-label','Open a saved exploration');
   /* One group for the five tools. Rectangle, polygon and connect had no button at all, so
    * somebody who never pressed R and never right-clicked could not draw a region. The label
@@ -296,7 +300,7 @@ export class ImageGraphView extends ItemView {
   /* Depth and relation are view state, the same family as "60%", so they live beside it
    * rather than in a row of their own that the canvas has to make room for. */
   this.explorationControls=footer.createDiv({cls:'image-graph-exploration is-hidden',attr:{role:'group','aria-label':'Exploration'}});
-  this.depthSelect=this.explorationControls.createEl('select',{attr:{'aria-label':'Connection depth'}});for(const n of [1,2,3])this.depthSelect.createEl('option',{attr:{value:String(n)},text:`${n} hop${n===1?'':'s'}`});
+  this.depthSelect=this.explorationControls.createEl('select',{attr:{'aria-label':'Connection depth'}});this.fillDepths();
   this.registerDomEvent(this.depthSelect,'change',()=>this.setDepth(Number(this.depthSelect.value)));
   this.relationSelect=this.explorationControls.createEl('select',{attr:{'aria-label':'Relation filter'}});this.registerDomEvent(this.relationSelect,'change',()=>this.setRelationFilter(this.relationSelect.value));
   /* Not in the footer: a phone's own navigation bar covers that, and this must be reachable. */
@@ -356,13 +360,19 @@ export class ImageGraphView extends ItemView {
   this.unsubscribeJobs=this.host.subscribeJobs(()=>this.schedule());
   this.refresh();
  }
- async onClose():Promise<void>{this.describer?.close();this.suggesting?.close();this.twinning?.close();this.boarding?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
+ async onClose():Promise<void>{this.describer?.close();this.suggesting?.close();this.twinning?.close();this.boarding?.close();this.waying?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
  private refresh(){
   if(!this.active)return;
   this.scene.refresh();this.hoverRead=null;
   if(this.draft?.kind==='resize'&&!this.scene.regions.has(this.draft.regionId))this.draft=null;
   this.fillRelations();
   if(this.exploration)this.rebuild(false);this.fitOnce();this.schedule();this.describer?.heard();this.lookForNote();
+ }
+ /** Several images can also be looked at alone. */
+ private fillDepths(){
+  const least=this.exploration?.least??1,value=String(this.exploration?.depth??1);
+  if(this.depthSelect.options.length!==4-least){this.depthSelect.empty();for(const n of [0,1,2,3])if(n>=least)this.depthSelect.createEl('option',{attr:{value:String(n)},text:n?`${n} hop${n===1?'':'s'}`:'Only these'});}
+  this.depthSelect.value=value;
  }
  private fillRelations(){
   const value=this.exploration?.relation??this.exploration?.filter??'';this.relationSelect.empty();this.relationSelect.createEl('option',{attr:{value:''},text:this.exploration?.relation?'Leave this relation':'All relations'});for(const label of [...new Set([...this.snapshot.edges.map(relation),value])].filter(Boolean).sort())this.relationSelect.createEl('option',{attr:{value:label},text:label});this.relationSelect.value=value;
@@ -415,7 +425,7 @@ export class ImageGraphView extends ItemView {
   this.syncCard();this.keepState();this.syncFinder();
   this.syncStatus(visible,filter);this.announce();
   this.pathText.toggleClass('is-hidden',!ex);for(const {button,arrange} of this.arrangeButtons)if(ex&&button.getAttribute('aria-pressed')!==String(ex.arrange===arrange)){button.toggleClass('is-active',ex.arrange===arrange);button.setAttribute('aria-pressed',String(ex.arrange===arrange));}
-  if(ex?.sheet)this.syncGroupText(ex);else if(ex?.relation){this.pathText.setText(`${ex.renamedRelation?`Connections that were labelled “${ex.relation}”`:`Every connection labelled “${ex.relation}”`} · ${ex.graph.ids.length} image${ex.graph.ids.length===1?'':'s'}${ex.graph.capped?` · limit ${EXPLORE_LIMIT}, and ${ex.graph.beyond.toLocaleString()} more in Groups`:''}. Choose another relation below, or Vault to leave.`);}else if(ex){const target=[...this.selected][0];this.pathText.setText(target&&!ex.isRoot(target)&&steps.length?`One shortest path · ${steps.length} hops\n`+steps.map(step=>{const e=step.edge,forward=e.source.imageId===step.from,from=forward?e.source:e.target,to=forward?e.target:e.source,arrow=e.direction==='both'?'↔':e.direction==='none'?'—':(e.direction==='forward')===forward?'→':'←';return `${this.scene.describe(from)} ${arrow} ${relation(e)} ${arrow} ${this.scene.describe(to)}`;}).join('\n'):ex.roots.length>1?`${ex.roots.length} starting images · select an image to trace its path from the nearest of them.`:'Starting image anchored · select an image to trace its path. Links can be traversed either way.');}
+  if(ex?.sheet)this.syncGroupText(ex);else if(ex?.relation){this.pathText.setText(`${ex.renamedRelation?`Connections that were labelled “${ex.relation}”`:`Every connection labelled “${ex.relation}”`} · ${ex.graph.ids.length} image${ex.graph.ids.length===1?'':'s'}${ex.graph.capped?` · limit ${EXPLORE_LIMIT}, and ${ex.graph.beyond.toLocaleString()} more in Groups`:''}. Choose another relation below, or Vault to leave.`);}else if(ex){const target=[...this.selected][0];this.pathText.setText(target&&!ex.isRoot(target)&&steps.length?`One shortest path · ${steps.length} hops\n`+steps.map(step=>{const e=step.edge,forward=e.source.imageId===step.from,from=forward?e.source:e.target,to=forward?e.target:e.source,arrow=e.direction==='both'?'↔':e.direction==='none'?'—':(e.direction==='forward')===forward?'→':'←';return `${this.scene.describe(from)} ${arrow} ${relation(e)} ${arrow} ${this.scene.describe(to)}`;}).join('\n'):ex.roots.length>1?ex.depth?`${ex.roots.length} starting images · select an image to trace its path from the nearest of them.${ex.roots.length===2?' Ways shows how the two connect.':''}`:ex.graph.capped?`The first ${ex.graph.ids.length} of these ${ex.roots.length.toLocaleString()} images, with the lines between them. A web shows no more. Groups shows all.`:`Only these ${ex.graph.ids.length} images, with the lines between them. Choose more hops below to see what is around them.`:'Starting image anchored · select an image to trace its path. Links can be traversed either way.');}
  }
  /** The images that stay bright, or null for all of them, and whether the connections of the selection chose them. The canvas and the words about it both ask here. */
  private lit():{ids:ReadonlySet<string>|null;byTies:boolean}{
@@ -517,6 +527,19 @@ export class ImageGraphView extends ItemView {
   this.twinning=new TwinModal(this.app,this.host,id,()=>{this.twinning=null;if(this.active)this.canvas.focus();});this.twinning.open();
  }
  private twinning:TwinModal|null=null;
+ /** The way between two images: the two that are selected, the ends of a selected connection, or images that the person chooses. */
+ showWays(ids?:readonly string[]){
+  if(this.waying)return;const edge=this.selection.kind==='edge'?this.snapshot.edges.find(e=>e.id===this.selectedEdge):undefined,asked=[...new Set(ids??(edge?[edge.source.imageId,edge.target.imageId]:this.selected))];
+  if(asked.length>2){say(`Select two images, and not ${asked.length.toLocaleString()}.`);return;}
+  this.cancel();this.waying=new WaysModal(this.app,this.host,[asked[0]??null,asked[1]??null],{show:ways=>this.exploreWays(ways),look:id=>{this.reveal(id);},copy:async text=>{await navigator.clipboard.writeText(text);say('Text copied. Paste it into any note.');},
+   link:id=>{const path=this.scene.images.get(id)?.path??'',file=this.app.vault.getFileByPath(path);return file?this.app.fileManager.generateMarkdownLink(file,'').replace(/^!/,''):path;},closed:()=>{this.waying=null;if(this.active)this.canvas.focus();}});this.waying.open();
+ }
+ private waying:WaysModal|null=null;
+ /** Only the images of these ways, each way in a row. From here it is an exploration as any other: to arrange, to save, to export. */
+ private exploreWays(ways:readonly Way[]){
+  const next=Exploration.fromWays(this.snapshot,ways.map(({steps})=>[steps[0].from,...steps.map(({to})=>to)]),this.home());if(!next)return;
+  this.leave();this.cancel();this.exploration=next;this.setSelection(NOTHING);this.fillDepths();this.relationSelect.value='';this.rebuild(true);this.clean=next.arrangement();
+ }
  /** What a person drew on a Canvas, to make connections of. */
  readBoard(path:string){
   if(this.boarding)return;this.cancel();
@@ -561,7 +584,7 @@ export class ImageGraphView extends ItemView {
    item(`Save ${ids.length===1?'this image':`these ${many}`} as editable Canvas`,'download',()=>this.run(()=>this.host.exportCanvas(this.rowsFrame(ids))));menu.addSeparator();
   }
   const {findNote}=this;
-  if(findNote){item('Save under another name…','bookmark-plus',()=>this.nameFind());item(`Open the note “${baseName(findNote.path)}”`,'file-text',()=>this.run(()=>this.app.workspace.openLinkText(findNote.path,'',true)));}
+  if(findNote){item('Save under another name…','bookmark-plus',()=>this.nameFind());item(`Open the note “${baseName(findNote.path)}”`,'file-text',()=>this.run(()=>openNote(this.app,findNote.path)));}
   item('Open a saved question or exploration…','bookmark',()=>this.pickExploration());
   item('Ask something else','eraser',()=>{this.finder.start(NO_QUESTION);this.finder.show();});
   menu.showAtPosition({x:at.clientX,y:at.clientY});
@@ -787,6 +810,7 @@ export class ImageGraphView extends ItemView {
    case'describe':return this.describe();
    case'suggest':return this.suggestConnections();
    case'twins':return this.findTwins();
+   case'ways':return this.showWays();
    case'home':return this.exploration?this.exitExploration():this.fit();
    case'zoom':return this.zoomPreset(command.to);
    case'finish':if(this.mode==='polygon')this.finishPolygon();return;
@@ -892,6 +916,7 @@ export class ImageGraphView extends ItemView {
    if(single)item('Open image','image',()=>this.run(()=>this.host.openImage(e.imageId)));
    if(single)item('Open companion note','file-text',()=>this.run(()=>this.host.openCompanion(e.imageId)));
    if(single&&this.host.annotationAvailable())item('Annotate in Image Annotation','pen-tool',()=>this.run(()=>this.host.annotateInAnnotation(e.imageId)));
+   if(single&&ids.length<3)item(many?'How these two images connect…':'How it connects with another image…','route',()=>this.showWays(ids));
    if(single)item('Find the twins of this image…','copy',()=>this.findTwins(e.imageId));
    item(`Describe ${these}…`,'pencil',()=>this.describe(ids));
    if(many)item(`Add a property to ${these}…`,'list-plus',()=>this.addProperty(ids));
@@ -914,6 +939,7 @@ export class ImageGraphView extends ItemView {
    item('Describe images…','pencil',()=>this.describe());
    item('Connections that your notes suggest…','lightbulb',()=>this.suggestConnections());
    item('Images you have more than once…','copy',()=>this.findTwins(null));
+   item('How two images connect…','route',()=>this.showWays());
    item('Turn a canvas into connections…','layout-dashboard',()=>this.run(()=>this.host.pickBoard()));
    item('Fit everything','maximize',()=>this.fit());
    if(this.selected.size)item('Zoom to the selection','zoom-in',()=>this.zoomPreset('selection'));
@@ -968,9 +994,10 @@ export class ImageGraphView extends ItemView {
  private viewBlock(hit:Hit|null):string|null{
   const ex=this.exploration;
   if(ex?.relation)return noteBlock({path:null,relation:ex.relation,depth:ex.depth});
+  // A block that a person writes starts from one image, and has no line for several.
   const anchor=ex?.roots[0]??(hit&&'endpoint'in hit?hit.endpoint.imageId:[...this.selected][0]);
   const image=anchor?this.scene.images.get(anchor):undefined;
-  return image?noteBlock({path:image.path,relation:null,depth:ex?.depth??1}):null;
+  return image?noteBlock({path:image.path,relation:null,depth:ex?.depth||1}):null;
  }
  private removeSelected(){const s=this.selection;
   if(s.kind==='edge')this.run(()=>this.host.deleteEdge(s.id));
@@ -1113,7 +1140,7 @@ export class ImageGraphView extends ItemView {
   if(!next)return;
   this.leave();this.cancel();
   this.exploration=next;
-  this.setSelection(imageSelection(next.roots));this.depthSelect.value='1';this.relationSelect.value='';this.rebuild(true);this.clean=next.arrangement();
+  this.setSelection(imageSelection(next.roots));this.fillDepths();this.relationSelect.value='';this.rebuild(true);this.clean=next.arrangement();
  }
  /** Everything one relation joins, as a graph. There is no starting image and no hop count:
   * a relation is a shape the whole vault has, not a view from one picture. */
@@ -1133,7 +1160,7 @@ export class ImageGraphView extends ItemView {
   if(!names.length){say('No connection carries a relation yet.');return;}
   new RelationPicker(this.app,names,this.snapshot,name=>this.exploreRelation(name)).open();
  }
- setDepth(depth:number){const ex=this.exploration;if(!ex)return;ex.setDepth(depth);this.depthSelect.value=String(ex.depth);this.rebuild(true);}
+ setDepth(depth:number){const ex=this.exploration;if(!ex)return;ex.setDepth(depth);this.fillDepths();this.rebuild(true);}
  setRelationFilter(value:string){
   const ex=this.exploration;if(!ex)return;
   // Exploring a relation, the list picks which relation. Exploring an image, it dims the rest.
@@ -1265,7 +1292,7 @@ export class ImageGraphView extends ItemView {
   const next=Exploration.fromSaved(this.snapshot,saved,home);if(!next)return false;
   this.leave();this.cancel();this.exploration=next;this.note=note;
   this.scene.moved();this.renderer.invalidate();this.clean=next.arrangement();
-  this.setSelection(next.selectionIn(this.snapshot,saved));this.depthSelect.value=String(next.depth);this.fillRelations();this.openInspectorIfOpen();
+  this.setSelection(next.selectionIn(this.snapshot,saved));this.fillDepths();this.fillRelations();this.openInspectorIfOpen();
   const news=next.news(this.snapshot,saved,complete),renamedRelation=next.renamedRelation?`No connection is labelled “${next.relation}” now. These are the ones that were.`:'';
   const text=[renamedRelation,newsText(news,since,id=>this.scene.caption(id),this.whole),limitText(next.graph.beyond),more].filter(Boolean).join(' ');
   this.news=text?{text,images:news.images,gone:this.whole&&news.away.length>0&&next.gone(this.snapshot).length>0}:null;
@@ -1381,7 +1408,7 @@ export class ImageGraphView extends ItemView {
   if(this.standing==='gone')return;
   item('Open the saved version again','rotate-ccw',()=>this.run(()=>this.openNote(note.path)));
   item('Copy a link to this exploration','link',()=>this.linkToExploration());
-  item('Open the note of this exploration','file-text',()=>this.run(()=>this.app.workspace.openLinkText(note.path,'',true)));
+  item('Open the note of this exploration','file-text',()=>this.run(()=>openNote(this.app,note.path)));
   item('Rename this exploration…','pencil',()=>this.renameExploration());
   item('Remove this exploration','trash-2',()=>this.removeExploration());
  }

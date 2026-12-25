@@ -1,6 +1,7 @@
 import {describe, expect, it} from 'vitest';
 
-import {EXPLORE_LIMIT, Exploration} from '../src/exploration';
+import {EXPLORE_LIMIT, Exploration, wayPlaces} from '../src/exploration';
+import {readBlock} from '../src/saved-exploration';
 import type {Camera, EdgeRecord, GraphSnapshot, ImageRecord} from '../src/types';
 
 const image = (id: string): ImageRecord => ({id, path: `${id}.png`, x: 0, y: 0, width: 100, height: 80});
@@ -30,6 +31,23 @@ describe('entering an exploration', () => {
   expect(Exploration.fromRelation(chain, 'unheard of', CAMERA)).toBeNull();
   expect(Exploration.fromRelation(chain, '', CAMERA)).toBeNull();
   expect(Exploration.fromRelation(chain, 'related', CAMERA)?.roots).toEqual([]);
+ });
+});
+
+describe('ways from one image to another', () => {
+ const ways = [['a', 'b', 'c'], ['a', 'd', 'c']], ex = Exploration.fromWays(chain, ways, CAMERA)!;
+ it('has these images and all lines between them, and nothing around them', () => {
+  const long = Exploration.fromWays(chain, [['a', 'b', 'c']], CAMERA)!; expect([long.graph.ids, long.graph.edges.map(({id}) => id), long.depth, long.least]).toEqual([['a', 'b', 'c'], ['ab', 'bc'], 0, 0]);
+  long.setDepth(1); long.rebuild(chain); expect(long.graph.ids).toContain('d'); expect(Exploration.fromImages(chain, ['a'], CAMERA)!.least).toBe(1);
+ });
+ it('puts the two at the ends and each way in a row of its own, and a rebuild leaves them there', () => {
+  const at = () => Object.fromEntries([...ex.positions].map(([id, {x, y}]) => [id, [x, y]])), was = at();
+  expect(was.a[0]).toBeLessThan(was.b[0]); expect(was.b[0]).toBeLessThan(was.c[0]); expect(was.b[0]).toBe(was.d[0]); expect(was.b[1]).toBeLessThan(was.d[1]); expect(was.a[1]).toBe(was.c[1]);
+  ex.rebuild(chain); expect(at()).toEqual(was);
+ });
+ it('gives each image of a long way a place of its own', () => { const way = Array.from({length: 40}, (_, n) => `i${n}`), places = wayPlaces([way]); expect(new Set([...places.values()].map(({x, y}) => `${x} ${y}`)).size).toBe(40); });
+ it('comes back as it was from a note', () => {
+  const {saved, unread} = readBlock('exploration: 1\ndepth: 0\nstart: [[a.png]] a\nstart: [[b.png]] b'); expect(saved.depth).toBe(0); expect(unread).toEqual([]);
  });
 });
 

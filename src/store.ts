@@ -485,9 +485,22 @@ export class GraphStore {
   async fileNamesakes(): Promise<void> { await this.mutate(async () => {
     if (this.damage.hides('images')) return;
     // While a sync runs, the record of a rename can be here before the picture has its new name. The picture under the old name is then no new one.
-    const renamedAway = (path: string) => { const first = this.images.get(stableId(path)); return !!first && !first.missing && first.path !== path && !this.guessed.has(first.id); };
+    const renamedAway = (path: string) => { const first = this.images.get(stableId(path)); /* A rename writes a record. Without one it is another picture whose path has the same hash. */ return !!first && this.persistedImages.has(first.id) && !first.missing && first.path !== path && !this.guessed.has(first.id); };
     await this.writeMany('images', [...this.images.values()].filter(image => !image.missing && !this.persistedImages.has(image.id) && image.id !== stableId(image.path) && renamedAway(image.path)));
   }, false); }
+
+  /**
+   * Some paths have one hash, as two names that differ only in an emoji, and which of them has the first
+   * id depends on the others that are there. A refusal keeps nothing but the id, so a picture that came later could
+   * take it. A record holds the id at its picture. Only a path with such a character can have a double.
+   *
+   * It is for images that a person decided about on this device. Written at a start for all, it was a
+   * newer file than the one of another device that a sync had not brought yet, and replaced it.
+   */
+  async fileKeptById(ids: ReadonlySet<string>): Promise<void> {
+    const open = () => [...ids].flatMap(id => { const image = this.images.get(id); return image && !image.missing && !this.persistedImages.has(id) && /[\ud800-\udbff]/.test(image.path) ? [image] : []; });
+    if (open().length) await this.mutate(async () => { if (!this.damage.hides('images')) await this.writeMany('images', open()); }, false);
+  }
 
   /**
    * Nobody asked for this write, so it never takes back a place that a person gave a moment ago:

@@ -24,6 +24,10 @@ describe('canvas shortcuts', () => {
   expect(press('ContextMenu')).toEqual({kind:'menu'});
  });
 
+ it('shows ways once, also when the key is held', () => {
+  expect(press('w')).toEqual({kind:'ways'}); expect(press('w',{repeat:true})).toBeNull(); expect(press('w',{ctrlKey:true})).toBeNull();
+ });
+
  it('opens describe once, also when the key is held', () => {
   expect(press('d')).toEqual({kind:'describe'});
   expect(press('d',{repeat:true})).toBeNull();

@@ -43,6 +43,7 @@ import {Drafts} from './drafts';
 import {ExplorationNotes,listNames} from './explorations';
 import {FindIndex, SlicedReading} from './find-index';
 import {Refusals, REFUSALS_ROOT} from './refusals';
+import {openNote} from './open-note';
 import {Twins} from './twins';
 import {twinSource} from './twin-source';
 import {isOwnNote, isTemplate, readPlaces, shownIn, type NoteImages, type NotePlaces} from './suggestions';
@@ -128,7 +129,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   // Obsidian has no public word for this. When it stops telling the number, a panel only says less.
   const reading=()=>Number((this.app.metadataCache as {inProgressTaskCount?:unknown}).inProgressTaskCount)>0,clock={now:()=>this.window.performance.now(),later:(work:()=>void,ms:number)=>this.window.setTimeout(work,ms),cancel:(timer:unknown)=>this.window.clearTimeout(timer as number|undefined)};
   this.noteImages=new SlicedReading(()=>readPlaces(this.shownInNotes()),reading,clock);
-  this.refusals=new Refusals(this.app,this.device());
+  this.refusals=new Refusals(this.app,this.device(),undefined,ids=>this.store.fileKeptById(ids));
   this.findIndex=new FindIndex({getSnapshot:()=>this.getSnapshot(),note:image=>this.noteFacts(image),file:path=>{const file=this.app.vault.getAbstractFileByPath(path);return file instanceof TFile?file.stat:null;},
    reading},clock);
   this.thumbnails=new ThumbnailCache(this.app,this.app.workspace.containerEl.ownerDocument);
@@ -184,6 +185,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.addCommand({id:'suggest-connections',name:'Look at the connections that your notes suggest',callback:()=>this.run(async()=>(await this.openGraph()).suggestConnections())});
   this.addCommand({id:'find-twins',name:'Find images you have more than once',callback:()=>this.run(async()=>(await this.openGraph()).findTwins(null))});
   this.addCommand({id:'find-twins-of-active-image',name:'Find the twins of the active image',checkCallback:(checking)=>{const file=this.app.workspace.getActiveFile();if(!file||!isImage(file.path))return false;if(!checking)this.run(()=>this.twinsAt(file.path));return true;}});
+  this.addCommand({id:'show-ways',name:'Show how two images connect',callback:()=>this.run(async()=>{const file=this.app.workspace.getActiveViewOfType(ImageGraphView)?null:this.app.workspace.getActiveFile(),view=await this.openGraph(),image=file&&isImage(file.path)?this.getSnapshot().images.find(i=>i.path===file.path):undefined;view.showWays(image?[image.id]:undefined);})});
   this.addCommand({id:'read-canvas',name:'Turn a canvas into connections',callback:()=>this.run(()=>this.pickBoard(this.app.workspace.getActiveFile()))});
   this.addCommand({id:'explore-relation',name:'Explore every connection of one relation',callback:()=>this.run(async()=>(await this.openGraph()).exploreRelationPicker())});
   this.addCommand({id:'open-exploration',name:'Open a saved exploration',callback:()=>this.run(async()=>(await this.openGraph()).pickExploration())});
@@ -204,6 +206,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    if(!(file instanceof TFile)||!isImage(file.path))return;
    menu.addItem(item=>item.setTitle('Find in image graph').setIcon('search').onClick(()=>this.run(()=>this.revealPath(file.path))));
    menu.addItem(item=>item.setTitle('Find the twins of this image').setIcon('copy').onClick(()=>this.run(()=>this.twinsAt(file.path))));
+   menu.addItem(item=>item.setTitle('Show how it connects with another image').setIcon('route').onClick(()=>this.run(async()=>{const view=await this.openGraph(),image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.showWays([image.id]);})));
    menu.addItem(item=>item.setTitle('Explore image connections').setIcon('compass').onClick(()=>this.run(async()=>{const view=await this.openGraph();const image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.exploreImage(image.id);})));
   }));
   // A value in a note is known here when Obsidian has read the note, which is after the note was written.
@@ -216,7 +219,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   const asleep=new SleepingTabs(),look=()=>{for(const kept of asleep.closed(this.app.workspace.getLeavesOfType(VIEW_TYPE))){this.leftOnes.add(kept);this.tellLeft('The exploration in the tab you closed is not saved.','Go back to it',()=>this.goBack(kept));}};
   this.registerEvent(this.app.workspace.on('layout-change',look));this.app.workspace.onLayoutReady(look);
   // A start is the first moment to say that the last one ended in the middle of a write.
-  this.run(async()=>{await this.started;await this.refusals.load();await this.offerCutNotes();await this.drafts.flush();if(this.alive&&this.drafts.count&&!this.drafts.watched)this.tellDrafts();});
+  this.run(async()=>{await this.started;await this.refusals.load();await this.offerCutNotes();await this.drafts.flush();if(this.alive&&this.drafts.count&&!this.drafts.watched)this.tellDrafts();if(this.alive)await this.store.fileKeptById(this.refusals.own());});
   this.register(()=>{this.alive=false;unsay();this.question?.close();for(const timer of [this.refreshTimer,this.notesTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.stopCaches();this.listeners.clear();});
  }
  /** The words themselves stay in the list, so a message that goes away takes nothing with it. */
@@ -422,7 +425,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  async openCompanion(id:string){const file=await this.store.ensureCompanion(id);await this.app.workspace.getLeaf('tab').openFile(file);}
  async openImage(id:string){const image=this.getSnapshot().images.find(i=>i.id===id);const file=image&&this.app.vault.getAbstractFileByPath(image.path);if(!(file instanceof TFile))throw new Error('The image file is missing.');await this.app.workspace.getLeaf('tab').openFile(file);}
  regionNote(id:string){return this.regionNotes.get(id);}
- async openRegionNote(id:string){const note=this.regionNotes.get(id);if(!note)throw new Error('This region has no note.');await this.app.workspace.openLinkText(note,'',true);}
+ async openRegionNote(id:string){const note=this.regionNotes.get(id);if(!note)throw new Error('This region has no note.');await openNote(this.app,note);}
  annotationAvailable(){return annotationPlugin(this.app)!==null;}
  async openInAnnotation(regionId:string){const id=annotationId(regionId),plugin=annotationPlugin(this.app);if(!id)throw new Error('This region was drawn here, not in Image Annotation.');if(!plugin)throw new Error('Image Annotation is not loaded.');plugin.openRegion(id);}
  async annotateInAnnotation(imageId:string){const image=this.getSnapshot().images.find(i=>i.id===imageId),plugin=annotationPlugin(this.app);if(!image)throw new Error('The image is missing.');if(!plugin)throw new Error('Image Annotation is not loaded.');await plugin.openImage({value:image.path,label:image.path.split('/').pop()??image.path});}

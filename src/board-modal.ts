@@ -1,5 +1,6 @@
 import type {App} from 'obsidian';
 import type {GraphHost, PairWish} from './types';
+import {openNote} from './open-note';
 import {AnswerModal, many, type Answer, type AnswerHost} from './answer-modal';
 import {Lines, NO_WORDS, askAbout, statementKey, wishOf, withoutText, type Answers, type Asked, type Statement} from './board';
 import type {BoardReading} from './board-source';
@@ -70,7 +71,7 @@ export class BoardModal extends AnswerModal<Asked, Host, Statement> {
  protected afterRow(n: number): void {
   const rows = this.after(), last = n === rows.length - 1, group = this.large[n], el = this.list.createDiv({cls: 'image-graph-suggest-row image-graph-suggest-plain', attr: {role: 'listitem'}}), {path} = this.reading;
   el.createDiv({cls: 'image-graph-suggest-text', text: rows[n]});
-  if (last) el.createEl('button', {text: 'Open the canvas'}).onclick = () => { this.close(); void this.app.workspace.openLinkText(path, '', true); };
+  if (last) el.createEl('button', {text: 'Open the canvas'}).onclick = () => { this.close(); void openNote(this.app, path); };
   else if (n < LARGE && group) el.createEl('button', {text: 'Give them a property…'}).onclick = () => { this.close(); this.property(group.images); };
  }
 }

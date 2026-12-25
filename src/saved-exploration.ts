@@ -160,7 +160,7 @@ export function readBlock(source: string): BlockReading {
    if (once.has(key)) throw new Error('Said before.');
    if (key === 'found-count') { count = number(value); if (!Number.isInteger(count) || count < 0) { count = null; throw new Error('Not a count.'); } }
    else if (key === 'exploration') reading.newer = number(value) > VERSION;
-   else if (key === 'depth') { const depth = number(value); if (![1, 2, 3].includes(depth)) throw new Error('From 1 to 3.'); saved.depth = depth; noUse.push(line); }
+   else if (key === 'depth') { const depth = number(value); if (![0, 1, 2, 3].includes(depth)) throw new Error('From 0 to 3.'); saved.depth = depth; noUse.push(line); }
    else if (key === 'relation' || key === 'filter') { const text = unquote(value); if (!text) throw new Error('No relation.'); saved[key] = text; }
    else if (key === 'arrange') { if (value !== 'groups' && value !== 'web') throw new Error('Not an arrangement.'); if (value === 'groups') saved.arrange = value; }
    else if (key === 'height') { const height = number(value.replace(/px$/, '')); if (height < 120 || height > 900) throw new Error('From 120 to 900.'); saved.height = Math.round(height); }

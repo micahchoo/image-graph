@@ -20,6 +20,8 @@ function readLine(line: string): Decision | null {
  if (typeof says === 'string') return {says, no, at, ...(made === true && !no ? {made} : {})};
  return typeof folder === 'string' ? {folder, no, at} : null;
 }
+/** The images that refusals name. What a Canvas says begins and ends with an id, see `statementKey`. */
+const idsIn = (items: readonly Decision[]): Set<string> => new Set(items.flatMap(item => !item.no ? [] : 'pair' in item ? item.pair : 'twins' in item ? item.twins : 'says' in item ? item.says.match(/img-[0-9a-f]{16}/g)?.slice(0, 2) ?? [] : []));
 /** Put one more decision to the others. At the same moment, a refusal counts: to ask again is the worse mistake. */
 function put(all: Map<string, Decision>, item: Decision): void {
  const key = keyOf(item), held = all.get(key); if (!held || item.at > held.at || item.at === held.at && item.no) all.set(key, item);
@@ -35,7 +37,7 @@ export class Refusals {
  private all = new Map<string, Decision>();
  private readonly path: string;
  private queue: Promise<unknown> = Promise.resolve();
- constructor(private readonly app: App, device: string, private readonly now: () => number = Date.now) { this.path = `${REFUSALS_ROOT}/${device}.jsonl`; }
+ constructor(private readonly app: App, device: string, private readonly now: () => number = Date.now, /** Hear about which images something is refused here, before it is written. */ private readonly about: (ids: ReadonlySet<string>) => Promise<void> = async () => {}) { this.path = `${REFUSALS_ROOT}/${device}.jsonl`; }
 
  private readonly hearers = new Set<() => void>();
  /** Hear when something was refused or taken back, here or on another device. */
@@ -56,7 +58,7 @@ export class Refusals {
  /** Read what every device refused. A file that cannot be read now keeps what it said before. */
  load(): Promise<void> { return this.turn(async () => {
   const before = JSON.stringify([...this.all]);
-  for (const file of this.app.vault.getFiles()) if (file.path.startsWith(`${REFUSALS_ROOT}/`)) try { this.take(await this.app.vault.read(file)); } catch (error) { console.warn('Image Graph refusals:', error); }
+  for (const file of this.app.vault.getFiles()) if (file.path.startsWith(`${REFUSALS_ROOT}/`)) try { this.take(await this.app.vault.read(file), file.path === this.path); } catch (error) { console.warn('Image Graph refusals:', error); }
   if (JSON.stringify([...this.all]) !== before) this.changed();
  }); }
  refuse(pairs: readonly Pair[], no = true): Promise<void> { return this.decide(at => pairs.map(pair => ({pair, no, at}))); }
@@ -71,10 +73,15 @@ export class Refusals {
   return moved.length ? this.decide(at => moved.flatMap(folder => [{folder, no: false, at}, {folder: to + folder.slice(from.length), no: true, at}])) : Promise.resolve();
  }
 
- private take(text: string): void { for (const line of text.split(/\r?\n/)) { const item = readLine(line); if (item) put(this.all, item); } }
+ private take(text: string, own: boolean): void { for (const line of text.split(/\r?\n/)) { const item = readLine(line); if (!item) continue; put(this.all, item); if (own) put(this.mine, item); } }
+ /** What this device decided. What another one did can be here before the rest of its data. */
+ private readonly mine = new Map<string, Decision>();
+ /** The images that something was refused about on this device. */
+ own(): Set<string> { return idsIn([...this.mine.values()]); }
  private decide(make: (at: number) => Decision[]): Promise<void> { return this.turn(async () => {
   // A clock that went back must not make a new decision older than the one it is about.
   const at = Math.max(this.now(), ...make(0).map(item => (this.all.get(keyOf(item))?.at ?? 0) + 1)), items = make(at); if (!items.length) return;
+  await this.about(idsIn(items));
   const write = (text: string): string => {
    const own = new Map<string, Decision>(), strange: string[] = [];
    for (const line of text.split(/\r?\n/)) { const item = readLine(line); if (item) put(own, item); else if (line.trim()) strange.push(line); }
@@ -88,7 +95,7 @@ export class Refusals {
    await ensureFolder(this.app, REFUSALS_ROOT);
    try { await this.app.vault.create(this.path, write('')); } catch (error) { const late = there(); if (!late) throw error; await this.app.vault.process(late, write); }
   }
-  for (const item of items) put(this.all, item);
+  for (const item of items) { put(this.all, item); put(this.mine, item); }
   this.changed();
  }); }
  private turn(work: () => Promise<void>): Promise<void> { const run = this.queue.then(work, work); this.queue = run.catch(() => undefined); return run; }

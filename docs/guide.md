@@ -15,6 +15,7 @@ The `image` property links to the source image.
 The `image_graph_id` property identifies its graph record.
 The `connections` property lists one link for each connection, aimed at the companion note at the other end.
 Obsidian's graph view draws these links, and it draws a link to a note that does not exist yet.
+The list says what the graph has, and is not the place to change it. If you delete a line of it, the plugin writes it again. To remove a connection, select it in the graph and press `Delete`.
 The `annotations` property appears when the Image Annotation plugin has drawn regions on the image, and lists a link to each region's note.
 The plugin writes these four properties. Other properties and tags are user metadata.
 
@@ -347,6 +348,38 @@ The likeliest pairs come first. In a test with 20,000 images, the first new rows
 When you search again, only new and changed images are compared. With nothing new, the answer came in less than one second in the same test. One new image needed about 30 seconds.
 The answers are in `_Image Graph/Thumbnails/twins.json`. When an image changes, only that image is compared again. The graph sees a change by the date and the size of the file. If a program changes the pixels and keeps both, the old answer stays, because Obsidian does not tell of it. You can delete the file, and the graph makes it again.
 
+## How two images connect
+
+Select two images and press `W`, or select **Ways** in the toolbar. You can also select one image, or none, and choose the others by name. Select one of the two images at the top of the window to change it.
+
+### Which ways you see
+
+- The way with the fewest steps comes first. A step goes from one image to the next by the lines between them, also by lines that join their regions.
+- Of ways with the same number of steps, the graph takes the one whose lines all have words of their own. “related to” counts as no words. After that it takes the one past images with few lines, because an image that is connected with everything says little.
+- The second and the third way go past none of the images of the ways before. So a longer way that uses one of those images is not in the list, and the window says so.
+- The two images give the same ways in both orders.
+
+Each step shows all lines between its two images. An arrow points down when the line goes your way, and up when it goes against it. The words below then say from which image to which it goes. A line without an arrow has a plain stroke.
+The button of a note or a Canvas opens the place that the line came from. A line keeps the name that the file had then. If the file was renamed or deleted since, the button says that it is not there any more, and makes no new file.
+
+### When no line joins them
+
+The window says so after it looked at all the lines of the graph. If a data file is damaged, it says that a line can be missing.
+It then looks for guesses. A guess is something that you wrote and did not draw:
+
+- a place in a note that shows two to four images together, as in [Suggested connections](#suggested-connections)
+- a property value or a tag that 2 to 40 images have. Yes and no do not count.
+
+A guess has a dashed line and a question mark. A way takes as few guesses as it can, three at most, and uses your lines between them. Pairs that you refused are not used. Of a folder that you left out, neither the places in its notes nor the properties of image notes in it are used. **Draw a line** makes one step a connection, with “same note” or “same artist” as its words, and Undo takes it back.
+When a line joins the two images, the window lists below the ways what the two also share.
+
+### Keep a way
+
+**Show in the graph** opens an exploration of only these images, each way in a row. It is like any other: move the images, choose more hops, [save it](#save-an-exploration), or save it as a Canvas. Guesses are not in it.
+**Copy as text** makes a list with a link to each image, for any note. It says at each step if it goes against an arrow or is a guess.
+
+In a test with 20,000 images and 50,000 lines, the longest answer came in less than one second.
+
 ## Four ways to explore
 
 **Explore** acts on what you chose.
@@ -358,6 +391,8 @@ The answers are in `_Image Graph/Thumbnails/twins.json`. When an image changes, 
 | A connection | Both images it joins, and their connections |
 | A relation, from the arrow beside **Explore** | Every image that relation joins, across the vault |
 | Nothing | A reminder of the two ways above |
+
+The list at the bottom of the workspace says how many hops to show around them. When you start from several images, it also has **Only these**: those images and the lines between them.
 
 A connection gives you its two ends because that is the thing you pointed at.
 Several images give you a smaller space to draw in: none of them is anchored, so you can move and pin every one.

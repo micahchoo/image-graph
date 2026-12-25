@@ -11,14 +11,14 @@ Explore your image vault, mark regions, and connect images with labeled relation
 - Connections between images, regions, or both, with a visible relation, properties, and arrows if you want them.
 - Image metadata and tags in ordinary companion Markdown notes.
 - Exploration from one image through up to three connection steps, and in groups when there are many images.
+- The ways between any two images, step by step, with lines and guesses kept apart.
 - Suggested connections: images that your notes show together, for you to connect or to refuse.
 - Arrows between images on a Canvas become connections, with their words.
 - Twins: images that look the same in another size, format, light or turn, or that are cut out of each other.
 - Explorations saved under a name, each as a note that you can link to.
 - Search by property, tag or relation, with the values that exist offered as you type.
 - Properties written on the images themselves, or one property for many images at once, with one undo.
-- Editable Canvas exports, visual snapshots, and images cut out of a region.
-- Regions drawn with the Image Annotation plugin, shown in the graph and opened in that plugin.
+- Editable Canvas exports, visual snapshots, images cut out of a region, and regions of the Image Annotation plugin.
 
 ## Start
 
@@ -27,7 +27,6 @@ Explore your image vault, mark regions, and connect images with labeled relation
 3. Open its context menu to draw a region or explore its connections.
 
 The context menu opens with a right click or a long press. The graph starts with the whole vault.
-
 The first overview builds small thumbnails in the background, and the status bar shows progress.
 
 ## Controls
@@ -38,21 +37,15 @@ The first overview builds small thumbnails in the background, and the status bar
 | Zoom | `Ctrl` or `⌘` and scroll, or pinch |
 | Select an image, region or connection | Click or tap |
 | Select several images | Shift-click, or shift-drag a band |
-| Move images | Press `M`, then drag one to carry the whole selection |
-| Nudge the selection | Arrow keys, five steps with `Shift` |
-| Resize a region | Select it, then drag one of its grips |
-| Context actions | Right click or long press |
-| Draw a rectangle | `R` |
-| Draw a polygon | `G`, select corners, then select Finish polygon |
+| Move the selection | Press `M` and drag, or use the arrow keys |
+| Draw a rectangle or a polygon | `R` or `G` |
 | Connect a selection | `C` |
 | Explore an image | `E` |
-| Find images | `F` |
-| Describe images | `D` |
-| Look at suggested connections | `N` |
-| Find the twins of an image, or of all | `T` |
+| Show how two images connect | `W` |
+| Find or describe images | `F` or `D` |
+| Look at suggested connections, or at twins | `N` or `T` |
 | Show an exploration in groups, or as a web | `A` |
-| Save an exploration | `S` |
-| Open a saved exploration | `O` |
+| Save an exploration, or open a saved one | `S` or `O` |
 | Open properties | `I` |
 | Undo, also after a restart | `Ctrl` or `⌘` + `Z` |
 | Every shortcut | `?` |
@@ -81,6 +74,15 @@ Type, and `Enter` writes the value and goes to the next image that has none.
 Select several images to write on all of them. The bar first says how many notes change, and which values go. The [guide](docs/guide.md#describe-images) has the details.
 
 ![Twelve invented landscapes with the name of an artist on each. Three are selected: the new name stands on the image, and an old name is struck through. The bar says that three notes change.](https://raw.githubusercontent.com/micahchoo/image-graph/0.9.0/docs/describe.png)
+
+## How two images connect
+
+Select two images and press `W`, or select **Ways** in the toolbar.
+You see up to three ways from one to the other. Each step shows the words of the line and opens the note or the Canvas it comes from. If a way goes against an arrow, the step says so.
+If no line joins them, the window says that, and shows what your notes and properties say the images share. That is a guess, and it becomes a line only if you select **Draw a line**.
+**Show in the graph** lays out only these images, for you to arrange and save. The [guide](docs/guide.md#how-two-images-connect) says how the ways are chosen.
+
+![A window with two invented pictures, “harbour” and “gull”. Below them is a way of five steps, each with the words of its line, and one step is marked as against the arrow.](https://raw.githubusercontent.com/micahchoo/image-graph/0.13.0/docs/ways.png)
 
 ## Suggested connections
 
@@ -137,8 +139,7 @@ The graph keeps its connections in `.json` files, and what you refused in `.json
 Obsidian Sync does not carry these files at first. On each device, turn on **Sync all other types** in **Settings → Sync**, and start Obsidian again. Without it, another device gets your images and notes, but not the connections.
 
 If a data file is damaged, the rest of the graph still opens. Run **Show damaged data files** to see what is missing and how to get it back.
-See [the storage guide](docs/guide.md) for file locations and recovery behavior.
-See [workflow recordings](docs/workflows/README.md) for each workflow as a separate clip.
+See [the storage guide](docs/guide.md) for file locations and recovery behavior, and [workflow recordings](docs/workflows/README.md) for each workflow as a separate clip.
 See [development contracts](docs/DEVELOPMENT.md) to build from source, and [rendering performance](docs/PERFORMANCE.md) for measured frame costs.
 Tested on a desktop and in phone emulation, not on a real phone.
 

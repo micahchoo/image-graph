@@ -26,9 +26,11 @@ export function nextCatalog(paths: readonly string[], existing: readonly ImageRe
  const rank = (image: ImageRecord) => (image.missing ? 0 : 4) + (image.metadataPath ? 2 : 0) + (image.id === stableId(image.path) ? 0 : 1);
  for (const image of existing) { const held = byPath.get(image.path); if (!held || rank(image) >= rank(held)) byPath.set(image.path, image); }
  const taken = new Set(existing.map(image => image.id));
+ // Some paths have one hash. The last of them has the first id, as it always had, so the ids go out from the end.
+ const fresh = new Map<string, string>(); for (const path of [...paths].reverse()) if (!byPath.has(path)) { const id = freeId(path, taken); taken.add(id); fresh.set(path, id); }
  const catalogued: ImageRecord[] = paths.map(path => {
   const prior = byPath.get(path);
-  return prior ? {...prior, path, missing: false} : {id: freeId(path, taken), path, x: 0, y: 0, ...gridSize(undefined)};
+  return prior ? {...prior, path, missing: false} : {id: fresh.get(path)!, path, x: 0, y: 0, ...gridSize(undefined)};
  });
  // A placed image keeps its position, which is the whole meaning of having placed it, and so
  // it takes no slot in the rows the others wrap into.

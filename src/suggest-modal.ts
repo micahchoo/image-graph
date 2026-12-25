@@ -1,5 +1,6 @@
 import {Menu, type App} from 'obsidian';
 import type {GraphHost, PairWish} from './types';
+import {openNote} from './open-note';
 import {AnswerModal, many, type AnswerHost} from './answer-modal';
 import {baseName} from './links';
 import {say} from './say';
@@ -34,7 +35,7 @@ export class SuggestModal extends AnswerModal<Place, Host> {
  protected doors(place: Place, el: HTMLElement): void { this.door(el, 'more-vertical', 'Actions for this note', at => this.menu(place, at), true); }
  private menu(place: Place, at: DOMRect): void {
   const menu = new Menu(), folder = folderOf(place.note);
-  menu.addItem(item => item.setTitle(`Open the note “${baseName(place.note)}”`).setIcon('file-text').onClick(() => { this.close(); void this.app.workspace.openLinkText(place.note, '', true); }));
+  menu.addItem(item => item.setTitle(`Open the note “${baseName(place.note)}”`).setIcon('file-text').onClick(() => { this.close(); void openNote(this.app, place.note); }));
   if (this.view === 'open') menu.addItem(item => item.setTitle(`Leave out ${folderName(folder)}`).setIcon('folder-x').onClick(() => { void this.work(async () => {
    await this.host.refusals.leaveOut(folder); say(`${folderName(folder).replace(/^t/, 'T')} ${folder ? 'is' : 'are'} left out.`, {label: 'Put back', action: () => this.host.refusals.leaveOut(folder, false)});
   }); }));

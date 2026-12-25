@@ -111,7 +111,7 @@ export function renderEmbed(container: HTMLElement, source: string, host: EmbedH
    if (!ex) { container.createEl('p', {cls: 'image-graph-embed-problem', text: saved.saved.relation !== null ? `No connection is labelled “${saved.saved.relation}” now.` : `Nothing this exploration starts from is in the image graph${saved.saved.starts.length ? `: ${listNames(saved.saved.starts.map(ref => baseName(ref.path)))}` : ''}.`}); return; }
    const height = saved.saved.height ?? DEFAULT_HEIGHT, n = ex.graph.ids.length;
    still(ex.graph, ex.positions, snapshot, height, ex.sheet);
-   foot(`${ex.relation === null ? listNames(ex.roots.map(id => baseName(snapshot.images.find(item => item.id === id)?.path ?? id))) : ex.renamedRelation ? `Connections that were labelled “${ex.relation}”` : `Every “${ex.relation}” connection`} · ${n} image${n === 1 ? '' : 's'}${ex.countsHops ? `, ${ex.depth} hop${ex.depth === 1 ? '' : 's'}` : ''}${ex.filter ? `, “${ex.filter}” picked out in the workspace` : ''}`, () => host.openSaved(source));
+   foot(`${ex.relation === null ? listNames(ex.roots.map(id => baseName(snapshot.images.find(item => item.id === id)?.path ?? id))) : ex.renamedRelation ? `Connections that were labelled “${ex.relation}”` : `Every “${ex.relation}” connection`} · ${n} image${n === 1 ? '' : 's'}${ex.countsHops && ex.depth ? `, ${ex.depth} hop${ex.depth === 1 ? '' : 's'}` : ''}${ex.filter ? `, “${ex.filter}” picked out in the workspace` : ''}`, () => host.openSaved(source));
    return;
   }
   if (!request?.ok) { container.createEl('p', {cls: 'image-graph-embed-problem', text: request?.problem ?? ''}); return; }

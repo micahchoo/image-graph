@@ -8,21 +8,16 @@ Explore your image vault, mark regions, and connect images with labeled relation
 
 - A whole-vault workspace with thumbnails at every zoom level.
 - Rectangle and polygon regions that stay inside their parent images.
-- Connections between images, regions, or both.
-- Free-form YAML properties on connections, with `relation` as the visible label.
-- Optional arrows in either direction or both directions.
+- Connections between images, regions, or both, with a visible relation, properties, and arrows if you want them.
 - Image metadata and tags in ordinary companion Markdown notes.
-- Exploration from one image through one, two, or three connection steps.
-- Large explorations in groups: which images belong together, why, and which are the exceptions.
+- Exploration from one image through up to three connection steps, and in groups when there are many images.
 - Suggested connections: images that your notes show together, for you to connect or to refuse.
+- Arrows between images on a Canvas become connections, with their words.
 - Twins: images that look the same in another size, format, light or turn, or that are cut out of each other.
-- Separate expansion of neighbors, pinned images, and path highlights.
 - Explorations saved under a name, each as a note that you can link to.
 - Search by property, tag or relation, with the values that exist offered as you type.
-- One property for many images at once, with one undo.
-- Properties written on the images themselves, one image after another or many at once.
-- Editable Canvas exports and visual snapshots.
-- Explicit image extraction from a region, with source references.
+- Properties written on the images themselves, or one property for many images at once, with one undo.
+- Editable Canvas exports, visual snapshots, and images cut out of a region.
 - Regions drawn with the Image Annotation plugin, shown in the graph and opened in that plugin.
 
 ## Start
@@ -31,13 +26,9 @@ Explore your image vault, mark regions, and connect images with labeled relation
 2. Select an image.
 3. Open its context menu to draw a region or explore its connections.
 
-The context menu opens with a right click or a long press.
-The graph starts with the whole vault.
-Regions do not become separate images unless you choose the extraction action.
+The context menu opens with a right click or a long press. The graph starts with the whole vault.
 
-The first overview builds small thumbnails in the background.
-The status bar shows progress.
-Later sessions reuse these thumbnails from the vault.
+The first overview builds small thumbnails in the background, and the status bar shows progress.
 
 ## Controls
 
@@ -66,25 +57,15 @@ Later sessions reuse these thumbnails from the vault.
 | Undo, also after a restart | `Ctrl` or `⌘` + `Z` |
 | Every shortcut | `?` |
 
-Keyboard controls apply inside the graph.
-Text fields retain normal typing behavior.
-In the whole vault, moved images snap to a grid by their top-left corner.
-Navigation does not move images or rebuild their thumbnails.
+Keyboard controls apply inside the graph. Text fields keep normal typing.
 
 ## Properties
 
-The Properties panel pairs a property name with its content.
-For example, name a property `creator` and enter the person's name as its content.
-Choose Text for words, Number for quantities, or List for several items, such as tags.
-You do not need to write YAML.
+The Properties panel pairs a property name with its content, for example `creator` with the name of a person.
+Choose Text for words, Number for quantities, or List for several items, such as tags. You do not need to write YAML.
+Each connection has a property named `relation`. Its content, such as “resembles”, appears beside the line.
 
-Each connection includes a property named `relation`.
-Its content, such as “resembles,” appears beside the connection.
-Additional properties can describe confidence, sources, or other details.
-
-Image properties and tags live in companion Markdown notes.
-When an image first needs saved metadata or annotations, the plugin creates its companion note.
-Opening the vault does not create a note for every image.
+Image properties and tags live in companion Markdown notes. An image gets one when it first needs it, and not when you open the vault.
 
 ## Find images
 
@@ -97,8 +78,7 @@ The [guide](docs/guide.md#find-an-image) says how values are compared.
 
 Press `D`, choose a property such as `artist`, and each image shows its value on itself.
 Type, and `Enter` writes the value and goes to the next image that has none.
-Select several images to write on all of them. The bar first says how many notes change, and which values go.
-The [guide](docs/guide.md#describe-images) has the details.
+Select several images to write on all of them. The bar first says how many notes change, and which values go. The [guide](docs/guide.md#describe-images) has the details.
 
 ![Twelve invented landscapes with the name of an artist on each. Three are selected: the new name stands on the image, and an old name is struck through. The bar says that three notes change.](https://raw.githubusercontent.com/micahchoo/image-graph/0.9.0/docs/describe.png)
 
@@ -106,72 +86,50 @@ The [guide](docs/guide.md#describe-images) has the details.
 
 Press `N`, or select **Suggested** in the toolbar, to see the places in your notes that show two to four images together.
 Tick the places that belong together, write a relation, and select **Connect**. **Refuse** the others, and the graph does not ask about them again.
-Nothing is written before you select a button.
-The [guide](docs/guide.md#suggested-connections) has the details.
+Nothing is written before you select a button. The [guide](docs/guide.md#suggested-connections) has the details.
+
+## Canvas
+
+You put images on a Canvas and drew arrows between them. The graph can make connections of these arrows.
+Right click the Canvas file and select **Turn into connections in the image graph**, or run the command **Turn a canvas into connections**.
+Each arrow between two images is a row with its words and its direction, and new arrows have a tick. What a card, a note or a group says about its images is there without a tick.
+Nothing is written before you select **Connect**, and the Canvas never changes. Read it again later, and only what is new is asked.
+The [guide](docs/guide.md#canvas) says what each kind of arrow means.
+
+![A window with the title Canvas “Trip”. Its rows show two invented pictures each, with an arrow between their names and the words of the arrow, such as “seen from”.](https://raw.githubusercontent.com/micahchoo/image-graph/0.12.0/docs/canvas.png)
 
 ## Twins
 
 Press `T`, or select **Twins** in the toolbar, to see the images in your vault that look the same: smaller, in another format, colder, without colour, or turned.
-Select one image first, and `T` looks for the twins of that image only. It then also finds many cuts and screenshots of it, and shows what is only alike.
-Screens, slides, charts and receipts that differ in one small place can look the same too, so compare them first.
-**Compare** shows the copies side by side with their size, date and use. You can connect them, open them, or refuse them.
+Select one image first, and `T` looks for the twins of that image only. It then also finds many cuts and screenshots of it.
+Screens, slides, charts and receipts that differ in one small place can look the same too, so **Compare** them first.
 No image is deleted, changed or merged. All of it happens on your device.
 The [guide](docs/guide.md#twins) says what is found and what is missed.
 
 ## Explore connections
 
-Exploration centers on one image, or on every image you selected.
-With several starting images none is anchored, so you can arrange all of them and draw connections in a smaller space.
-The depth control includes its neighbors and their connections.
+Exploration centers on one image, or on every image you selected, and shows its neighbors and their connections, up to three steps away.
 Paths can enter one region and continue through another region of the same image.
-The relation filter highlights matching connections without hiding the surrounding three-hop paths.
-Choose **Focus selected** for a closer view of an image.
+It follows connections in either direction, and arrowheads still show each one's direction.
+A path through several images does not say that its ends belong together.
+The relation filter highlights matching connections without hiding the paths around them.
 
 With more than 40 images, an exploration opens in **Groups**: rows of images in frames, where each frame holds what a chain of connections joins.
 Around one image, each frame holds the images with the same reason, such as “sold with”.
-Select a title to select its images, or an image to see how it is connected.
-**Web** at the top left, or `A`, shows the lines instead, for you to arrange. The graph remembers which one you selected last.
+**Web** at the top left, or `A`, shows the lines instead, for you to arrange.
 
 ![One hundred invented landscapes in nine frames. Each title says how many images the frame has.](https://raw.githubusercontent.com/micahchoo/image-graph/0.9.0/docs/groups.png)
 
-Exploration follows connections in either direction.
-Arrowheads still show each connection's stated direction.
-A path through several images does not assert a direct relationship between its ends.
-
-The web is a temporary force layout organized into hop bands.
-The starting image stays centered when you fit the connections.
-Background connections and region outlines stay faint.
-Selecting an image or hovering over a connection reveals relevant labels.
-Labels avoid images, captions, and other labels. Crowded labels stay hidden.
-Extracted images use region names as captions. Full filenames remain in Properties.
-Returning to the whole vault restores its arrangement and viewport.
-
-See the [current exploration layout](docs/decluttered-exploration.png).
-
 ## Export
 
-An editable Canvas contains image cards, relation labels, and arrows.
-Native Canvas connections attach to image cards rather than regions inside them.
-
-A visual snapshot contains the current viewport as a PNG inside a Canvas.
-It preserves region outlines and connection endpoints.
-Its individual elements are not editable.
-
-Both exports are independent snapshots.
-Canvas edits do not update the graph.
-Editable exports reference the original image files.
-
-## Example connections
-
-The command **Create example connections between twelve images** creates an illustrative network.
-These connections are examples, not claims inferred from image content.
-Their properties identify them as examples.
+An editable Canvas contains image cards, relation labels, and arrows. The arrows attach to images, not to regions inside them.
+To bring arrows that you draw there into the graph, [read the Canvas](#canvas).
+A visual snapshot contains the current viewport as a PNG inside a Canvas, with its regions.
 
 ## With Image Annotation
 
 If the Image Annotation plugin is installed, its regions appear on their images with a dashed outline.
-Select one to open its region note, open it in Image Annotation, connect it, or extract it as an image.
-Edit or delete those regions in Image Annotation. The graph reads its index and never writes to it.
+You can connect them and extract them as images. Edit or delete those regions in Image Annotation. The graph reads its index and never writes to it.
 
 ## Storage and compatibility
 
@@ -180,9 +138,9 @@ Obsidian Sync does not carry these files at first. On each device, turn on **Syn
 
 If a data file is damaged, the rest of the graph still opens. Run **Show damaged data files** to see what is missing and how to get it back.
 See [the storage guide](docs/guide.md) for file locations and recovery behavior.
-See [workflow recordings](docs/workflows/README.md) for each workflow as a separate clip with its written steps.
+See [workflow recordings](docs/workflows/README.md) for each workflow as a separate clip.
 See [development contracts](docs/DEVELOPMENT.md) to build from source, and [rendering performance](docs/PERFORMANCE.md) for measured frame costs.
-Physical mobile testing and multi-device conflict testing remain separate from desktop verification.
+Tested on a desktop and in phone emulation, not on a real phone.
 
 ## Credits and license
 

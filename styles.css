@@ -294,11 +294,17 @@
 
 /* Suggested connections ---------------------------------------------------- */
 .modal.image-graph-suggest{width:min(760px,94vw);max-height:88vh}
+/* A row that comes later must not move the buttons under a pointer. */
+.modal.image-graph-suggest.has-rows{height:min(88vh,760px)}
+.image-graph-suggest.has-rows .modal-content{flex:1}
+.image-graph-suggest .image-graph-name-hint{margin:0}
+.image-graph-suggest.has-rows .image-graph-suggest-lead[role=status]{min-height:calc(2em * var(--line-height-normal))}
 .image-graph-suggest .modal-content{display:flex;flex-direction:column;min-height:0;gap:8px;overflow:hidden}
 /* The close button floats over the title on a phone, and a file name can be long. */
 .image-graph-suggest .modal-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .is-phone .image-graph-suggest .modal-title{padding-inline:var(--size-4-12)}
 .image-graph-suggest .is-hidden{display:none}
+.image-graph-suggest-buttons button.is-hidden:not(.mod-cta){display:block;visibility:hidden}
 .image-graph-suggest-lead{margin:0;color:var(--text-muted);font-size:var(--font-ui-small)}
 .image-graph-suggest-list{flex:1 1 auto;min-height:120px;overflow-y:auto;border-block:1px solid var(--background-modifier-border)}
 .image-graph-suggest-row{display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid var(--background-modifier-border)}
@@ -329,6 +335,7 @@
  .image-graph-suggest-pictures{flex:1}
  .image-graph-suggest-picture,.image-graph-suggest button.image-graph-suggest-picture{width:64px;height:64px}
  .image-graph-suggest-text{flex:1 1 100%;order:1;padding-inline-start:8px}
+ .image-graph-suggest-plain .image-graph-suggest-text{order:0}
  .image-graph-suggest-buttons button{min-height:40px}
 }
 .modal.image-graph-compare{width:min(1100px,96vw);max-height:92vh}

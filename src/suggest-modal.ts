@@ -30,7 +30,7 @@ export class SuggestModal extends AnswerModal<Place, Host> {
   this.other.setText(this.view === 'open' ? 'See refused' : 'Back to the suggestions'); this.other.toggleClass('is-hidden', this.view === 'open' && !refused && !left);
  }
  protected titleOf({note, heading}: Place): string { return heading ? `${baseName(note)} › ${heading}` : baseName(note); }
- protected textOf(place: Place): string { return `${placeText(place)} · ${place.images.map(id => this.name(id)).join(', ')}`; }
+ protected textOf(place: Place): string { return `${placeText(place)} · ${place.images.map(this.namesOf(place.images)).join(', ')}`; }
  protected doors(place: Place, el: HTMLElement): void { this.door(el, 'more-vertical', 'Actions for this note', at => this.menu(place, at), true); }
  private menu(place: Place, at: DOMRect): void {
   const menu = new Menu(), folder = folderOf(place.note);
@@ -42,11 +42,11 @@ export class SuggestModal extends AnswerModal<Place, Host> {
  }
  protected before(): string[] { return this.view === 'refused' ? this.host.refusals.folders() : []; }
  protected beforeRow(folder: string): void {
-  const el = this.list.createDiv({cls: 'image-graph-suggest-row', attr: {role: 'listitem'}}); el.createDiv({cls: 'image-graph-suggest-text', text: `${folderName(folder).replace(/^t/, 'T')} ${folder ? 'is' : 'are'} left out.`});
+  const el = this.list.createDiv({cls: 'image-graph-suggest-row image-graph-suggest-plain', attr: {role: 'listitem'}}); el.createDiv({cls: 'image-graph-suggest-text', text: `${folderName(folder).replace(/^t/, 'T')} ${folder ? 'is' : 'are'} left out.`});
   const back = el.createEl('button', {text: 'Ask again'}); back.onclick = event => this.press(event, () => this.host.refusals.leaveOut(folder, false));
  }
  protected answered(place: Place, out: ReadonlySet<string>): {connect: Pair[]; refuse: Pair[]} { return answer(place, out); }
- protected word(): string { return SAME_NOTE; }
+ protected word(_places: readonly Place[], typed: string): string { return typed || SAME_NOTE; }
  protected wish({note}: Place, pair: Pair, relation: string): PairWish { return {pair, properties: {relation: relation || SAME_NOTE, note: `[[${note.replace(/\.md$/, '')}]]`}}; }
  protected refuse(pairs: readonly Pair[], no?: boolean): Promise<void> { return this.host.refusals.refuse(pairs, no); }
 }

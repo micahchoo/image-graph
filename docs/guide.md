@@ -28,12 +28,12 @@ Select a region and drag one of its grips to resize it, or type the fractions un
 
 `_Image Graph/Damaged/` contains copies of damaged data files. It appears only after a repair you asked for, and the plugin never reads it.
 
-`_Image Graph/Refused/` contains the suggestions and the twins that you refused, one file for each device. See [Suggested connections](#suggested-connections).
+`_Image Graph/Refused/` contains the suggestions, the twins and the lines of a Canvas that you refused, and which arrows you connected. There is one file for each device. See [Suggested connections](#suggested-connections).
 
 `_Image Graph/Explorations/` contains the explorations you saved, one note each. See [Save an exploration](#save-an-exploration).
 
 `_Image Graph/Exports/` contains Canvas exports and rendered snapshots.
-These files do not feed changes back into the graph.
+The graph reads one of them again only when you ask, see [Canvas](#canvas).
 
 `_Image Graph/Extracted/` contains images created by an explicit region extraction.
 Each file is named after its region and source image, `Dark water · Harbour at dusk.png`, with a number added when that name is taken.
@@ -230,6 +230,60 @@ Refusals are in `_Image Graph/Refused/`. Each device writes only its own file, a
 When two devices say different things about the same two images, the later one counts.
 If your sync does not carry files that end in `.jsonl`, each device has only its own refusals. In Obsidian Sync, turn on **Sync all other types**.
 
+## Canvas
+
+On a Canvas you lay images side by side, draw arrows, and write on the arrows. The graph can make connections of them.
+It reads one Canvas when you ask, and it never writes in one.
+
+Open the window in one of these ways:
+
+- Right click the Canvas in the file explorer, or open the menu of its tab: **Turn into connections in the image graph**.
+- Run the command **Turn a canvas into connections**. It takes the Canvas that is open, or asks which one.
+- In the graph, select **Actions → Turn a canvas into connections**.
+
+### What each row means
+
+| On the Canvas | In the graph |
+| --- | --- |
+| An arrow between two images | One line, with the words and the direction of the arrow. New ones have a tick when the window opens. |
+| An arrow without words | One line, “related to”, or the word that you write in **Relation**. It is not asked when another arrow or a line has the same direction already. |
+| Image → text card → image | One line, with the text of the card as its words |
+| A card or a note with arrows to two to four images | A line between each two of them, with the text of the card or the name of the note |
+| An arrow between an image and a group | A line from the image to each image in the group, if the group has at most four |
+| Two to four images in one group | A line between each two of them, with the name of the group. It is not asked when arrows or lines join them already. |
+
+**Two arrows between the same images are two lines when their words or their directions differ.** Capital letters make no difference.
+So `A → B` and `B → A` are two lines, and so are “cites” and “copies”. The same arrow drawn twice is one line.
+
+Only the arrows between two images say for certain what you mean. The others are a guess, so they have no tick.
+A text of more than 60 characters, or of more than one line, does not become the word of a line.
+A card that shows only an image counts as this image, and so does the companion note of an image.
+A group or a card with more than four images makes no lines. Its row has **Give them a property…**, which opens [one property for all of them](#add-a-property-to-many-images).
+The sentence below the rows counts the arrows that make no line, for example from an image to a caption, or to a web page.
+
+### Connect and refuse
+
+The buttons are the same as in [Suggested connections](#suggested-connections). At most 40 rows stand in the window at a time, and one press answers these.
+The button says how many lines come. If a row above makes the same line, the row says so.
+Each line has the properties `relation` and `canvas`, a link to the Canvas with the name that it has at that moment.
+The lines of one press are one undo.
+**Refuse the other 4** refuses the rows without a tick. **See refused** shows them again.
+
+### When the Canvas changes
+
+The graph does not watch a Canvas. Open the window again, and it asks only about what is new:
+
+- An arrow that has its line is not asked again, also when you changed the line in the graph, moved the arrow, or copied the Canvas.
+- An arrow with new words or another direction is a new question without a tick. The row names the line that is there. The first line stays, so delete it if you do not want both.
+- If you deleted the line, or undid it with `Ctrl` or `⌘` and `Z`, the arrow is there without a tick: “There was a line for this before”.
+- If you delete an arrow, its line stays in the graph.
+
+If the Canvas changes while rows stand in the window, the new rows come without a tick.
+
+### From the graph to a Canvas and back
+
+**Actions → Save … as editable Canvas** makes a Canvas from the graph. Draw more arrows there and read it with the same command. The arrows that came from the graph are not asked about, as long as their lines are as they were. If you changed or deleted a line since, its arrow comes without a tick.
+
 ## Twins
 
 You can have one picture two or three times and not know it: a smaller copy, a screenshot of a scan, a colder version.
@@ -290,7 +344,8 @@ Compare them before you delete anything.
 
 The small pictures of the overview choose the pairs that are worth a closer look, and only those images are read again, at 256 pixels.
 The likeliest pairs come first. In a test with 20,000 images, the first new rows came after one minute, and the whole search needed about eight. About one image, whole copies come first, and the look for parts needs ten to twenty seconds more. The graph stays usable during this time.
-The answers are in `_Image Graph/Thumbnails/twins.json`. When an image changes, only that image is compared again. You can delete the file, and the graph makes it again.
+When you search again, only new and changed images are compared. With nothing new, the answer came in less than one second in the same test. One new image needed about 30 seconds.
+The answers are in `_Image Graph/Thumbnails/twins.json`. When an image changes, only that image is compared again. The graph sees a change by the date and the size of the file. If a program changes the pixels and keeps both, the old answer stays, because Obsidian does not tell of it. You can delete the file, and the graph makes it again.
 
 ## Four ways to explore
 

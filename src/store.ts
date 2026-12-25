@@ -11,7 +11,7 @@ import {Damage, describeFile, describeRenames, endsOf, linkKey, lostConnections,
 import {freePath, readMarked, stamp, REPLACED} from './exact';
 import {nameIn, turned, turnedAs, withProperty} from './note-property';
 import {editNote, placeOf, readNote, type Edit} from './note-text';
-import {pairKey} from './suggestions';
+import {Lines} from './board';
 import {PendingRenames, renamed} from './renames';
 import {gridSize} from './layout';
 import {freeId, hasFirstName, isCatalogImage, nextCatalog, stableId} from './catalog';
@@ -69,6 +69,7 @@ export class GraphStore {
     const images = new Map(stored.images.map(record => [record.id, this.renames.apply(record)]));
     const regions = new Map(stored.regions.map(record => [record.id, record]));
     const edges = new Map(stored.edges.map(record => [record.id, record]));
+    const known = [...this.images.values()].filter(image => !this.persistedImages.has(image.id));
     if (damage.any) {
       keepHeld(damage, 'images', this.images, images, id => this.persistedImages.has(id));
       keepHeld(damage, 'regions', this.regions, regions);
@@ -84,6 +85,8 @@ export class GraphStore {
     this.images = images; this.regions = regions; this.edges = edges; this.snapshot = undefined;
     this.loaded = true;
     this.followed.clear(); this.guessed.clear(); await this.followNotes(); await this.findMovedNotes();
+    // While a rename waits for its turn, the vault is not read. An image without a record is then known only from before, and read later it would be a new one under its new name. Asked at the end, because the rename can be told at any moment until here.
+    if (this.told) { const filed = new Set([...this.images.values()].map(image => image.path)); for (const image of known) if (!this.images.has(image.id) && !filed.has(image.path)) this.images.set(image.id, image); }
     await this.refreshCatalogInternal(false);
   }
 
@@ -942,13 +945,12 @@ export class GraphStore {
    * id comes from the pair, so two devices that accept the same place make one record and not two.
    */
   async connectPairs(wishes: readonly PairWish[]): Promise<PairsMade> { return this.mutate(async () => {
-    const lines = new Set([...this.edges.values()].map(({source, target}) => pairKey(source.imageId, target.imageId))), result: PairsMade = {made: 0, had: 0, gone: 0}, made: EdgeRecord[] = [];
-    for (const {pair: [a, b], properties, direction = 'none'} of wishes) {
-      const key = pairKey(a, b), id = `together-${key.replace(' ', '-')}`;
-      if ([a, b].some(end => { const image = this.images.get(end); return !image || image.missing; })) { result.gone++; continue; }
-      if (lines.has(key)) { result.had++; continue; }
-      const edge: EdgeRecord = {id: this.edges.has(id) || this.damage.file('edges', id) ? this.freshId('edges') : id, source: {imageId: a}, target: {imageId: b}, direction, properties: clone(properties)};
-      validateRecord('edges', edge, true); lines.add(key); made.push(edge);
+    const lines = new Lines(this.edges.values()), result: PairsMade = {made: 0, had: 0, gone: 0}, made: EdgeRecord[] = [];
+    for (const wish of wishes) {
+      if (wish.pair.some(end => { const image = this.images.get(end); return !image || image.missing; })) { result.gone++; continue; }
+      const line = lines.take(wish); if (!line) { result.had++; continue; }
+      const {id} = line, edge: EdgeRecord = {...line, id: this.edges.has(id) || this.damage.file('edges', id) ? this.freshId('edges') : id, properties: clone(line.properties)};
+      validateRecord('edges', edge, true); made.push(edge);
     }
     if (!made.length) return result;
     const ends = [...new Set(made.flatMap(endsOf))];

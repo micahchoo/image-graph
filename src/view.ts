@@ -14,6 +14,7 @@ import {FindPanel} from './find-panel';
 import {findNews} from './find-news';
 import {SuggestModal} from './suggest-modal';
 import {TwinModal} from './twin-modal';
+import {BoardModal} from './board-modal';
 import {DescribeBar} from './describe-bar';
 import {readingOrder} from './describing';
 import {PropertyModal} from './property-modal';
@@ -355,7 +356,7 @@ export class ImageGraphView extends ItemView {
   this.unsubscribeJobs=this.host.subscribeJobs(()=>this.schedule());
   this.refresh();
  }
- async onClose():Promise<void>{this.describer?.close();this.suggesting?.close();this.twinning?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
+ async onClose():Promise<void>{this.describer?.close();this.suggesting?.close();this.twinning?.close();this.boarding?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
  private refresh(){
   if(!this.active)return;
   this.scene.refresh();this.hoverRead=null;
@@ -516,6 +517,12 @@ export class ImageGraphView extends ItemView {
   this.twinning=new TwinModal(this.app,this.host,id,()=>{this.twinning=null;if(this.active)this.canvas.focus();});this.twinning.open();
  }
  private twinning:TwinModal|null=null;
+ /** What a person drew on a Canvas, to make connections of. */
+ readBoard(path:string){
+  if(this.boarding)return;this.cancel();
+  this.boarding=new BoardModal(this.app,this.host,path,ids=>this.addProperty(ids),()=>{this.boarding=null;if(this.active)this.canvas.focus();});this.boarding.open();
+ }
+ private boarding:BoardModal|null=null;
  /** Bring what is in hand to where it can be seen beside the bar, large enough to read what is on it. */
  private bringToHand(){
   const ids=[...this.selected],one=ids.length===1?this.positions.get(ids[0]):undefined,all=this.scene.bounds(ids),width=this.canvas.clientWidth,height=this.canvas.clientHeight;if(!all||width<MIN_VIEWPORT)return;
@@ -907,6 +914,7 @@ export class ImageGraphView extends ItemView {
    item('Describe images…','pencil',()=>this.describe());
    item('Connections that your notes suggest…','lightbulb',()=>this.suggestConnections());
    item('Images you have more than once…','copy',()=>this.findTwins(null));
+   item('Turn a canvas into connections…','layout-dashboard',()=>this.run(()=>this.host.pickBoard()));
    item('Fit everything','maximize',()=>this.fit());
    if(this.selected.size)item('Zoom to the selection','zoom-in',()=>this.zoomPreset('selection'));
    section();

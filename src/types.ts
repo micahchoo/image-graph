@@ -9,6 +9,8 @@ import type {FindIndex, SlicedReading} from './find-index';
 import type {Refusals} from './refusals';
 import type {NotePlaces} from './suggestions';
 import type {Twins} from './twins';
+import type {Statement} from './board';
+import type {BoardReading} from './board-source';
 import type {PixelSize} from './dimensions';
 
 /** Everything a companion note's frontmatter can hold. `properties.ts` is the only parser. */
@@ -84,7 +86,8 @@ export interface PropertyChanged {done:string[];
  /** The note, or the lines of the property, cannot be changed for certain. */ cannot:string[];
  /** Images it did not come to, because it was told to stop. */ stopped?:number}
 /** A line that a person accepted, from the first image to the other. Without a direction it has no arrow. */
-export interface PairWish {pair:readonly [string,string]; properties:Properties; direction?:Direction}
+export interface PairWish {pair:readonly [string,string]; properties:Properties; direction?:Direction;
+ /** What an arrow on a Canvas says. It can stand beside other lines of the two images. Without it, any line between them is enough. */ says?:Statement}
 /** `had` is a pair with a line by then, `gone` one with an image that is not in the vault. */
 export interface PairsMade {made:number; had:number; gone:number}
 /** What the notes of a person suggest, and what the person says to it. Nothing is written before that. */
@@ -187,6 +190,13 @@ export interface AnnotationBridge {
  annotateInAnnotation(imageId:string):Promise<void>;
 }
 
-export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge,SavedExplorations,ManyProperties,Finding,NoteSuggestions,Twinning {}
+/** A Canvas of the person, read and never written. */
+export interface CanvasReading {
+ readBoard(path:string,heard:()=>void):BoardReading;
+ /** The Canvas that is open, or one that the person chooses. */
+ pickBoard():Promise<void>;
+}
+
+export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge,SavedExplorations,ManyProperties,Finding,NoteSuggestions,Twinning,CanvasReading {}
 
 export function newId(prefix:string):string{return `${prefix}-${crypto.randomUUID()}`;}

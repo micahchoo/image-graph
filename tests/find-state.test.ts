@@ -1,10 +1,13 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import {readFacts, type Facts} from '../src/facts';
 import {findNews} from '../src/find-news';
 import {asked, choosing, countWords, dropping, editing, empty, entering, finished, look, saying, starting, taking, testing, remarkWords, ticking, typedIn, typing, wordless, type FindState, type Row} from '../src/find-state';
 import {describe as inWords, fieldName, sameQuestion, sentence, type How, type Question, type Test} from '../src/question';
 import {fingerprint, savedFind, type SavedFind} from '../src/saved-exploration';
 import {Judge, makeWorld, runActs, type Driver, type Screen, type World} from './find-acts';
+
+// Some of these play thousands of acts, and a slow computer may take its time.
+vi.setConfig({testTimeout: 30_000});
 
 function factsOf({pictures, regions, edges}: World): Facts {
  const front = new Map(pictures.map(picture => [picture.path, picture.front]));

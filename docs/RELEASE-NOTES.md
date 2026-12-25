@@ -1,3 +1,33 @@
+# 0.12.0
+
+Turn a Canvas into connections.
+
+- You laid images side by side on a Canvas, drew arrows between them and wrote on the arrows. Until now you had to draw each of these lines again in the graph. Right click the Canvas and select **Turn into connections in the image graph**, or run the command **Turn a canvas into connections**.
+- Each arrow between two images is a row, with its words and its direction. New arrows have a tick when the window opens. One press on **Connect** makes the lines of up to 40 rows, and one undo takes them back.
+- Two arrows between the same images are two lines when their words or their directions differ. The button says how many lines come.
+- An image, a text card and another image in a chain become one line, with the text of the card as its words. A note or a card with arrows to several images, an arrow to a group, and two to four images in one group are rows too. They are a guess, so they have no tick.
+- A group with more than four images makes no lines. You can give its images one property instead.
+- Nothing is written before you select a button, and the graph never changes the Canvas. The window says how many arrows make no line, and why.
+- Read the Canvas again after you changed it: only what is new is asked. An arrow with other words says which line is there already. An arrow whose line you deleted comes back without a tick. What you refused stays refused, on your other devices too.
+- Each line has a link to its Canvas as a property. It also works with a Canvas that you saved from the graph: draw more arrows there, and read them back.
+- It works without AI, and nothing is sent.
+
+Limits:
+
+- One Canvas at a time, and only when you ask. The graph does not watch it. If you delete an arrow, its line stays.
+- A connection joins images. An arrow from an image to a caption or a web page makes no line.
+- If you rename the Canvas later, the link in the lines keeps the old name.
+- Images that only lie near each other on a Canvas, in no group and with no arrow, are not asked about.
+
+Also corrected:
+
+- When you renamed folders one soon after the other, images without a note sometimes got a new id, and what you refused about them was lost. In a test with 40 folders this was 25 of 160 refusals, and is now none. If another program renames the files while Obsidian is closed, this can still happen.
+- A second search for twins with nothing new read all small pictures again. In a vault with 20,000 images it needed more than four minutes, and now it needs less than one second.
+
+Not corrected: if a program changes the pixels of an image and keeps the size and the date of the file, the old answer about its twins stays. Obsidian does not tell of such a change.
+
+Your data files have the same form as before, and 0.11.0 can open them. 0.11.0 does not know what you refused of a Canvas, and leaves those lines as they are. Tested in a desktop vault and in phone emulation. No screen reader and no real phone was used.
+
 # 0.11.0
 
 Find the images that look the same.

@@ -67,8 +67,10 @@ export class Twins {
  private sharps = new Map<string, Promise<Sharp | null>>();
  /** Images about which something could not be read in this round, and how often that was so for each state of a file. */
  private missed = new Set<string>(); private tries = new Map<string, number>();
- /** Images whose every pair is answered, each with the state of its file. */
+ /** Images of which every pair is answered, each with the state of its file. It is kept with the answers, so a search with nothing new has nothing to read. */
  private compared = new Set<string>();
+ /** The images of this round, with the state of their files. */
+ private seen = new Map<string, string>();
  private near: string[] = [];
  private asked: string | null = null;
  state: TwinState = {step: 'done', done: 0, total: 0, unread: 0};
@@ -84,7 +86,7 @@ export class Twins {
  /** An image came, went or changed. */
  changed(): void {
   // Most changes are to a line or a note, and no picture is another one after them.
-  const {run} = this; if (!run) return; const stamps = this.stamps(); if (stamps.size === this.looks.size && [...stamps].every(([id, stamp]) => this.looks.get(id)?.stamp === stamp)) return;
+  const {run} = this; if (!run) return; const stamps = this.stamps(); if (stamps.size === this.seen.size && [...stamps].every(([id, stamp]) => this.seen.get(id) === stamp)) return;
   this.stale = true; if (this.state.step === 'done') { this.state = {...this.state, step: 'tiles', done: 0, total: 0}; void this.work(run); }
  }
  /** What is known of the pictures as they are now. */
@@ -103,16 +105,12 @@ export class Twins {
   try {
    await (this.read ??= this.readKnown()); if (!live()) return;
    job = this.source.job('Comparing images', 1); const go = () => { if (job?.signal.aborted) throw new Stopped(); return live(); };
-   let retry = false; this.compared = new Set();
+   let retry = false;
    do {
-    this.stale = false; this.missed = new Set(); this.slice = this.source.now();
+    this.stale = false; this.missed = new Set(); this.slice = this.source.now(); this.seen = this.stamps();
     const step = (name: TwinState['step'], total: number) => { this.state = {...this.state, step: name, done: 0, total}; this.tell(); }, one = (done: number) => { this.state.done = done; job?.step(done, this.state.total); if (this.source.now() - this.told > TELL_MS) this.tell(); };
-    if (!await this.readLooks(retry, go, step, one)) return;
-    if (this.asked === null) {
-     const fresh = new Set<string>(); for (const [id, {stamp}] of this.looks) if (!this.compared.has(`${id} ${stamp}`)) fresh.add(id);
-     if (!await this.vault(fresh, go, step, one)) return;
-     this.compared = new Set([...this.looks].filter(([id]) => !this.missed.has(id)).map(([id, {stamp}]) => `${id} ${stamp}`));
-    } else if (!await this.ask(this.asked, go, step, one)) return;
+    if (this.asked === null) { if (!await this.whole(retry, go, step, one)) return; }
+    else if (!await this.readLooks(null, retry, go, step, one) || !await this.ask(this.asked, go, step, one)) return;
     this.state.unread = [...this.stamps()].filter(([id, stamp]) => this.looks.get(id)?.look === null || (this.tries.get(`${id} ${stamp}`) ?? 0) >= TRIES).length;
     await this.keep(); if (!live()) return;
     retry = this.missed.size > 0; if (retry && !this.stale) { await this.source.wait(WAIT_MS * 2 ** (Math.max(...[...this.missed].map(id => this.tries.get(`${id} ${this.stampOf(id) ?? ''}`) ?? 1)) - 1)); if (!go()) return; }
@@ -124,6 +122,16 @@ export class Twins {
    this.state = {...this.state, step: stopped ? 'stopped' : 'failed'};
   } finally { job?.finish(); if (!live()) await this.keep(); else this.tell(); }
  }
+ /** Every image. When only some are new, their pictures are read first: the others are needed only if there is something to compare. */
+ private async whole(retry: boolean, go: () => boolean, step: Step, one: (done: number) => void): Promise<boolean> {
+  const fresh = new Set([...this.seen].filter(([id, stamp]) => !this.compared.has(`${id} ${stamp}`)).map(([id]) => id)), some = fresh.size < this.seen.size, read = () => [...this.looks].filter(([id, {look}]) => look && !this.missed.has(id)).map(([id, {stamp}]) => `${id} ${stamp}`);
+  if (!fresh.size) return true;
+  if (some && !await this.readLooks(fresh, retry, go, step, one)) return false;
+  if (some && ![...fresh].some(id => { const look = this.looks.get(id)?.look; return look && !isPlain(look); })) { for (const item of read()) this.compared.add(item); this.dirty = true; return true; }
+  if (!await this.readLooks(null, retry, go, step, one) || !await this.vault(fresh, go, step, one)) return false;
+  // An image that could not be read in this round was not compared with the new ones.
+  this.compared = new Set(read()); this.dirty = true; return true;
+ }
  private tell(): void { this.told = this.source.now(); this.heard(); }
  private async rest(): Promise<void> { if (this.source.now() - this.slice >= SLICE_MS) { await this.source.breathe(); this.slice = this.source.now(); } }
 
@@ -133,8 +141,8 @@ export class Twins {
   if (times >= TRIES) { this.missed.delete(id); return false; }
   this.missed.add(id); return true;
  }
- private async readLooks(retry: boolean, go: () => boolean, step: Step, one: (done: number) => void): Promise<boolean> {
-  const stamps = this.stamps(), pages = new Set<number>(); for (const id of this.looks.keys()) if (!stamps.has(id)) this.looks.delete(id);
+ private async readLooks(only: ReadonlySet<string> | null, retry: boolean, go: () => boolean, step: Step, one: (done: number) => void): Promise<boolean> {
+  const stamps = new Map([...this.stamps()].filter(([id]) => !only || only.has(id))), pages = new Set<number>(); if (!only) for (const id of this.looks.keys()) if (!stamps.has(id)) this.looks.delete(id);
   for (const [id, stamp] of stamps) if (this.looks.get(id)?.stamp !== stamp) { const page = this.source.page(id); if (page !== undefined) pages.add(page); }
   step('tiles', stamps.size); let done = this.looks.size;
   // Two at a time, because two are built at a time when they are not there yet.
@@ -222,17 +230,19 @@ export class Twins {
    const raw: unknown = JSON.parse(await this.source.load() ?? 'null'); if (!isRecord(raw) || raw.version !== METHOD || !Array.isArray(raw.images) || !Array.isArray(raw.pairs)) return;
    const images = raw.images as unknown[], entry = (n: unknown) => { const item = typeof n === 'number' ? images[n] : null; return Array.isArray(item) && typeof item[0] === 'string' && typeof item[1] === 'string' ? {id: item[0], stamp: item[1]} : null; };
    for (const item of raw.pairs as unknown[]) { if (!Array.isArray(item)) continue; const a = entry(item[0]), b = entry(item[1]), verdict = verdictIn(item.slice(3)); if (a && b && verdict !== undefined && !this.known.has(pairKey(a.id, b.id))) this.known.set(pairKey(a.id, b.id), {a: a.id, b: b.id, stampA: a.stamp, stampB: b.stamp, deep: item[2] === 1, verdict}); }
+   if (Array.isArray(raw.compared)) for (const n of raw.compared as unknown[]) { const item = entry(n); if (item) this.compared.add(`${item.id} ${item.stamp}`); }
   } catch { /* It is made again from the pictures. */ }
  }
  /** An answer about this image is dropped. If the image is there again a moment later, as after a rename of its folder, its pairs have to be compared once more. */
- private again(id: string, stamp: string): void { this.compared.delete(`${id} ${stamp}`); if (this.looks.get(id)?.stamp === stamp) this.stale = true; }
+ private again(id: string, stamp: string): void { this.compared.delete(`${id} ${stamp}`); if (this.seen.get(id) === stamp) this.stale = true; }
  /** Only answers about pictures as they are now are worth a place. */
  private async keep(): Promise<void> {
   if (!this.dirty) return;
   this.dirty = false; const stamps = this.stamps(), images: Array<[string, string]> = [], at = new Map<string, number>(), pairs: unknown[][] = [];
   const number = (id: string, stamp: string) => { let n = at.get(id); if (n === undefined) { at.set(id, n = images.length); images.push([id, stamp]); } return n; };
   for (const [key, {a, b, stampA, stampB, deep, verdict}] of this.known) { if (stamps.get(a) !== stampA || stamps.get(b) !== stampB) { this.known.delete(key); this.again(a, stampA); this.again(b, stampB); continue; } pairs.push([number(a, stampA), number(b, stampB), deep ? 1 : 0, ...textOf(verdict)]); }
-  try { await this.source.save(JSON.stringify({version: METHOD, images, pairs})); } catch (error) { this.dirty = true; console.warn('Image Graph twins:', error); }
+  const compared = [...stamps].flatMap(([id, stamp]) => this.compared.has(`${id} ${stamp}`) ? [number(id, stamp)] : []);
+  try { await this.source.save(JSON.stringify({version: METHOD, images, pairs, compared})); } catch (error) { this.dirty = true; console.warn('Image Graph twins:', error); }
  }
 }
 type Step = (name: TwinState['step'], total: number) => void;

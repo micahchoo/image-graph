@@ -1,6 +1,6 @@
 import type {App} from 'obsidian';
 import type {GraphHost, PairWish} from './types';
-import {AnswerModal, many, type AnswerHost} from './answer-modal';
+import {AnswerModal, folderIn, many, type AnswerHost} from './answer-modal';
 import {CompareModal} from './compare-modal';
 import {baseName} from './links';
 import type {Pair} from './suggestions';
@@ -8,7 +8,6 @@ import {WORDS, groupTwins, linesOf, refusalsOf, twinsOf, type Bond, type TwinGro
 
 type Host = AnswerHost & Pick<GraphHost, 'twins' | 'imageFacts' | 'pixelsOf' | 'openImage' | 'resumeJobs'>;
 const TEXT: Record<Bond, string> = {same: 'Looks the same', part: 'A part of it', whole: 'A larger picture with it inside', alike: 'Alike'};
-const folderIn = (path: string): string => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : 'top of the vault';
 
 /** Images that are one picture: of the whole vault in groups, or the twins of one image. */
 export class TwinModal extends AnswerModal<TwinGroup, Host> {
@@ -18,7 +17,7 @@ export class TwinModal extends AnswerModal<TwinGroup, Host> {
   super(app, host, {heading: asked === null ? 'Twins in your vault' : `Twins of “${baseName(host.getSnapshot().images.find(({id}) => id === asked)?.path ?? 'unknown image')}”`, row: asked === null ? 'row' : 'image', relation: asked === null ? WORDS.same.relation : [...new Set(Object.values(WORDS).map(({relation}) => relation))].join(', ')}, closed);
  }
  protected listen(): Array<() => void> {
-  this.bar = this.contentEl.createEl('p', {cls: 'image-graph-suggest-lead'}); this.lead.after(this.bar);
+  this.bar = this.contentEl.createEl('p', {cls: 'image-graph-suggest-lead'}); this.list.after(this.bar);
   // Who asks wants the work done, also when they stopped the work in the background before.
   this.host.resumeJobs(); return [this.host.twins.search(this.asked, () => this.paint()), () => this.comparing?.close()];
  }
@@ -58,7 +57,7 @@ export class TwinModal extends AnswerModal<TwinGroup, Host> {
  /** A copy that came by a sync makes another row of the same question. */
  protected follows(now: TwinGroup, before: TwinGroup): boolean { return now.kind === before.kind && before.images.every(id => now.images.includes(id)); }
  protected answered(group: TwinGroup, out: ReadonlySet<string>): {connect: Pair[]; refuse: Pair[]} { return {connect: linesOf(group, out).map(({a, b}) => [a, b] as const), refuse: refusalsOf(group, out)}; }
- protected word(groups: readonly TwinGroup[]): string { const words = new Set(groups.flatMap(group => linesOf(group).map(({bond}) => WORDS[bond].relation))); return words.size === 1 ? [...words][0] : ''; }
+ protected word(groups: readonly TwinGroup[], typed: string): string { if (typed) return typed; const words = new Set(groups.flatMap(group => linesOf(group).map(({bond}) => WORDS[bond].relation))); return words.size === 1 ? [...words][0] : ''; }
  protected wish({links}: TwinGroup, pair: Pair, relation: string): PairWish {
   const link = links.find(({a, b}) => a === pair[0] && b === pair[1]); if (!link) throw new Error('These two images were not compared.');
   const {relation: own, direction} = WORDS[link.bond]; return {pair, properties: {relation: relation || own}, direction: relation && relation !== own ? 'none' : direction};

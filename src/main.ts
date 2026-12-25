@@ -29,6 +29,14 @@ class NotePicker extends FuzzySuggestModal<TFile>{
   * the choice arrived to a promise already settled. Let the choice win the race. */
  onClose(){super.onClose();window.setTimeout(()=>{if(!this.chosen)this.answer(null);},0);}
 }
+/** The Canvas files of the vault, the one that changed last first. */
+class BoardPicker extends FuzzySuggestModal<TFile>{
+ constructor(app:App,private boards:TFile[],private answer:(file:TFile)=>void){super(app);this.setPlaceholder('Which canvas?');}
+ getItems(){return this.boards;}
+ getItemText(file:TFile){return file.path.replace(/\.canvas$/i,'');}
+ onChooseItem(file:TFile){this.answer(file);}
+}
+import {BoardReading,isBoard} from './board-source';
 import {exploreSize} from './layout';
 import {mirrorInExplorer} from './explorer';
 import {Drafts} from './drafts';
@@ -176,6 +184,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.addCommand({id:'suggest-connections',name:'Look at the connections that your notes suggest',callback:()=>this.run(async()=>(await this.openGraph()).suggestConnections())});
   this.addCommand({id:'find-twins',name:'Find images you have more than once',callback:()=>this.run(async()=>(await this.openGraph()).findTwins(null))});
   this.addCommand({id:'find-twins-of-active-image',name:'Find the twins of the active image',checkCallback:(checking)=>{const file=this.app.workspace.getActiveFile();if(!file||!isImage(file.path))return false;if(!checking)this.run(()=>this.twinsAt(file.path));return true;}});
+  this.addCommand({id:'read-canvas',name:'Turn a canvas into connections',callback:()=>this.run(()=>this.pickBoard(this.app.workspace.getActiveFile()))});
   this.addCommand({id:'explore-relation',name:'Explore every connection of one relation',callback:()=>this.run(async()=>(await this.openGraph()).exploreRelationPicker())});
   this.addCommand({id:'open-exploration',name:'Open a saved exploration',callback:()=>this.run(async()=>(await this.openGraph()).pickExploration())});
   this.addCommand({id:'save-exploration',name:'Save this exploration',checkCallback:(checking)=>{const view=this.app.workspace.getActiveViewOfType(ImageGraphView);if(!view?.exploring)return false;if(!checking)view.saveExploration();return true;}});
@@ -190,6 +199,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   /* The file explorer is where a person already knows which picture they mean. Reaching it
    * in a workspace of twenty thousand had no answer but panning. */
   this.registerEvent(this.app.workspace.on('file-menu',(menu,file)=>{
+   if(isBoard(file)){menu.addItem(item=>item.setTitle('Turn into connections in the image graph').setIcon('git-fork').onClick(()=>this.run(()=>this.pickBoard(file))));return;}
    if(file instanceof TFile&&this.explorations.isNote(file)){menu.addItem(item=>item.setTitle('Open in image graph').setIcon('bookmark').onClick(()=>this.run(async()=>(await this.openGraph()).openNote(file.path))));return;}
    if(!(file instanceof TFile)||!isImage(file.path))return;
    menu.addItem(item=>item.setTitle('Find in image graph').setIcon('search').onClick(()=>this.run(()=>this.revealPath(file.path))));
@@ -329,6 +339,14 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   return{state:'read',properties:note.front,tags:(this.app.metadataCache.getFileCache(note.file)?.tags??[]).map(({tag})=>tag)};
  }
  connectPairs(wishes:readonly PairWish[]){return this.store.connectPairs(wishes);}
+ readBoard(path:string,heard:()=>void){return new BoardReading(this.app,path,()=>this.getSnapshot().images,heard);}
+ async pickBoard(asked:TFile|null=null):Promise<void>{
+  if(isBoard(asked)){(await this.openGraph()).readBoard(asked.path);return;}
+  const boards=this.app.vault.getFiles().filter(isBoard).sort((a,b)=>b.stat.mtime-a.stat.mtime);
+  if(!boards.length){say('This vault has no canvas. Make one, put images on it, and draw arrows between them.');return;}
+  if(boards.length===1){await this.pickBoard(boards[0]);return;}
+  new BoardPicker(this.app,boards,file=>this.run(()=>this.pickBoard(file))).open();
+ }
  /** The images of the graph that each note of the person shows, as Obsidian has read the note. */
  private *shownInNotes():Generator<()=>NoteImages|null>{
   const {metadataCache}=this.app,ids=new Map(this.getSnapshot().images.flatMap(image=>image.missing?[]:[[image.path,image.id] as const]));void this.readTemplates();

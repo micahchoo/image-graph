@@ -39,6 +39,17 @@ describe('the pictures of a vault', () => {
   const {twins, found, ended, decoded, again} = world({a: scene(1), b: colder(scene(1)), ...strangers(6)}); const stop = twins.search(null, () => undefined); await ended(); stop(); expect(decoded.sort()).toEqual(['a', 'b']);
   const next = again(); next.search(null, () => undefined); await vi.waitFor(() => { expect(next.state.step).toBe('done'); }); expect(decoded).toHaveLength(2); expect(found(next)).toEqual(['ab same']);
  });
+ it('are not even read when nothing is new, also after a start', async () => {
+  const {at, twins, found, ended, decoded, calls, again} = world({a: scene(1), b: colder(scene(1)), p: plain, ...strangers(4)}); let stop = twins.search(null, () => undefined); await ended(); stop(); const [read, seen] = [calls.length, decoded.length]; expect(read).toBeGreaterThan(0);
+  stop = twins.search(null, () => undefined); await ended(); stop(); const next = again(), done = () => vi.waitFor(() => { expect(next.state.step).toBe('done'); }, {timeout: 20000}); stop = next.search(null, () => undefined); await done(); expect([calls.length, decoded.length, found(next)]).toEqual([read, seen, ['ab same']]);
+  // One more is compared with all of them, while the window is open and after it.
+  at.set('c', {of: colder(scene(101)), stamp: 1}); next.changed(); await vi.waitFor(() => { expect(found(next)).toEqual(['ab same', 'cs1 same']); }, {timeout: 20000}); await done(); stop();
+  Object.assign(at.get('a')!, {of: colder(scene(102)), stamp: 2}); next.search(null, () => undefined); await vi.waitFor(() => { expect(found(next)).toEqual(['as2 same', 'cs1 same']); }, {timeout: 20000}); await done(); expect(decoded.slice(seen).sort()).toEqual(['a', 'c', 's1', 's2']);
+ });
+ it('are found when a picture could not be read in the last search', async () => {
+  const {twins, found, ended, broken, again} = world({a: scene(1), b: colder(scene(1)), ...strangers(4)}); broken.add('b'); const stop = twins.search(null, () => undefined); await ended(); stop(); expect(twins.state.unread).toBe(1); broken.delete('b');
+  for (const one of [twins, again()]) { one.search(null, () => undefined); await vi.waitFor(() => { expect(found(one)).toEqual(['ab same']); }, {timeout: 20000}); await vi.waitFor(() => { expect(one.state.step).toBe('done'); }); }
+ });
  it('are looked at again when one changed, came or went', async () => {
   const {at, twins, found, ended, decoded} = world({a: scene(1), b: colder(scene(1)), ...strangers(4)}); twins.search(null, () => undefined); await ended(); const before = decoded.length;
   Object.assign(at.get('b')!, {of: scene(3), stamp: 2}); expect(found()).toEqual([]); at.set('e', {of: colder(scene(3)), stamp: 1}); twins.changed(); await vi.waitFor(() => { expect(found()).toEqual(['be same']); }, {timeout: 20000}); await ended(); expect(decoded.slice(before).sort()).toEqual(['b', 'e']);

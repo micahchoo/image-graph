@@ -5,6 +5,7 @@ import type {FindIndex} from './find-index';
 import {choosing, countWords, dropping, editing, empty, entering, finished, look, remarkWords, saying, starting, taking, testing, ticking, typedIn, typing, wordless, type EditorLook, type FindLook, type FindState, type Row, type ValueLine} from './find-state';
 import {NO_QUESTION, asks, fieldName, images, sentence, shown, type How, type Question, type Reason, type Test} from './question';
 import {baseName} from './links';
+import {drawThumb} from './thumb';
 
 /** What the panel needs of the workspace around it. */
 export interface FindHooks {
@@ -198,7 +199,7 @@ export class FindPanel {
   if (row.kind === 'head') { el.setAttribute('role', 'presentation'); el.setText(row.text); return el; }
   for (const [name, value] of Object.entries({id: `${this.id}-${at}`, role: 'option', 'aria-setsize': this.places.at(-1) ?? 0, 'aria-posinset': this.places[at], 'aria-selected': row.kind === 'image' && this.hooks.selected(row.image.id)})) el.setAttribute(name, String(value));
   if (row.kind === 'image') {
-   const canvas = el.createEl('canvas', {attr: {'aria-hidden': 'true', width: '64', height: '64'}}); this.picture(canvas, row.image);
+   const canvas = el.createEl('canvas', {attr: {'aria-hidden': 'true', width: '64', height: '64'}}); drawThumb(canvas, ready => this.hooks.thumbnail(row.image, ready));
    const text = el.createDiv({cls: 'image-graph-find-text'}), folder = row.image.path.split('/').slice(0, -1).join('/');
    text.createDiv({text: baseName(row.image.path)}); if (folder) text.createDiv({cls: 'image-graph-find-sub', text: folder});
    el.toggleClass('is-selected', this.hooks.selected(row.image.id));
@@ -211,16 +212,6 @@ export class FindPanel {
   el.onmousedown = event => event.preventDefault();
   el.onclick = event => this.take(at, event.shiftKey || event.ctrlKey || event.metaKey);
   return el;
- }
- private picture(canvas: HTMLCanvasElement, image: ImageRecord): void {
-  const draw = () => {
-   if (!canvas.isConnected) return;
-   const source = this.hooks.thumbnail(image, draw), context = canvas.getContext('2d');
-   if (!source || !context) return;
-   const {width, height} = source as {width: number; height: number}, scale = 64 / Math.max(width, height, 1);
-   context.clearRect(0, 0, 64, 64); context.drawImage(source, (64 - width * scale) / 2, (64 - height * scale) / 2, width * scale, height * scale);
-  };
-  draw();
  }
  private take(at: number, more: boolean): void {
   const row = this.rows[at]; if (!row || row.kind === 'head') return;

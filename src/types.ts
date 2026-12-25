@@ -5,7 +5,9 @@ import type {StepView} from './history';
 import type {ExplorationNotes} from './explorations';
 import type {Drafts} from './drafts';
 import type {Kept, LeftExplorations} from './exploration-session';
-import type {FindIndex} from './find-index';
+import type {FindIndex, SlicedReading} from './find-index';
+import type {Refusals} from './refusals';
+import type {NotePlaces} from './suggestions';
 
 /** Everything a companion note's frontmatter can hold. `properties.ts` is the only parser. */
 export type PropertyValue = string | number | boolean | null | PropertyValue[] | {[key: string]: PropertyValue};
@@ -26,7 +28,7 @@ export interface GraphSnapshot {images:ImageRecord[];regions:RegionRecord[];edge
 export interface Camera {x:number;y:number;scale:number}
 export interface ViewFrame {imageIds:string[];edgeIds?:string[];positions:Record<string,Rect>;camera:Camera;width:number;height:number}
 /**
- * What the workspace may ask of the plugin, in seven roles rather than one list of thirty-three.
+ * What the workspace may ask of the plugin, in roles rather than one list of thirty-three.
  *
  * `GraphHost` was a single interface that grew a member for every capability, and it had come
  * to mirror the plugin's public surface rather than the workspace's need: `imageUrl`,
@@ -79,6 +81,16 @@ export interface PropertyChanged {done:string[];
  /** The note said something else than the person saw, so it stays. */ moved:string[];
  /** The note, or the lines of the property, cannot be changed for certain. */ cannot:string[];
  /** Images it did not come to, because it was told to stop. */ stopped?:number}
+/** A line that a person accepted, between two images that a note shows together. */
+export interface PairWish {pair:readonly [string,string]; properties:Properties}
+/** `had` is a pair with a line by then, `gone` one with an image that is not in the vault. */
+export interface PairsMade {made:number; had:number; gone:number}
+/** What the notes of a person suggest, and what the person says to it. Nothing is written before that. */
+export interface NoteSuggestions {
+ readonly noteImages: SlicedReading<NotePlaces>;
+ readonly refusals: Refusals;
+ connectPairs(wishes:readonly PairWish[]):Promise<PairsMade>;
+}
 /** One property of many images. `addProperty` never writes over one that is there, and `changeProperty` only over a value that was seen. */
 export interface ManyProperties {
  /** What the note of an image says, as Obsidian has read it. */
@@ -163,6 +175,6 @@ export interface AnnotationBridge {
  annotateInAnnotation(imageId:string):Promise<void>;
 }
 
-export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge,SavedExplorations,ManyProperties,Finding {}
+export interface GraphHost extends GraphData,GraphEdits,GraphRepair,ImageAssets,BackgroundJobs,VaultDoors,AnnotationBridge,SavedExplorations,ManyProperties,Finding,NoteSuggestions {}
 
 export function newId(prefix:string):string{return `${prefix}-${crypto.randomUUID()}`;}

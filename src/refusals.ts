@@ -1,0 +1,84 @@
+import type {App, TFile} from 'obsidian';
+import {ensureFolder, isFile} from './folders';
+import {PLUGIN_ROOT} from './links';
+import {isRecord} from './properties';
+import {pairKey, type Pair} from './suggestions';
+
+/** What a person refused, one file for each device. */
+export const REFUSALS_ROOT = `${PLUGIN_ROOT}/Refused`;
+/** `no` is a refusal, and without it the refusal is taken back. The later one of two counts. */
+type Decision = {no: boolean; at: number} & ({pair: Pair} | {folder: string});
+
+const keyOf = (item: Decision): string => 'pair' in item ? pairKey(...item.pair) : `folder ${item.folder}`;
+const lineOf = (item: Decision): string => JSON.stringify('pair' in item ? {a: item.pair[0], b: item.pair[1], no: item.no, at: item.at} : {folder: item.folder, no: item.no, at: item.at});
+function readLine(line: string): Decision | null {
+ let raw: unknown; try { raw = JSON.parse(line); } catch { return null; }
+ if (!isRecord(raw) || typeof raw.no !== 'boolean' || typeof raw.at !== 'number' || !Number.isFinite(raw.at)) return null;
+ const {a, b, folder, no, at} = raw;
+ if (typeof a === 'string' && typeof b === 'string') return {pair: [a, b], no, at};
+ return typeof folder === 'string' ? {folder, no, at} : null;
+}
+/** Put one more decision to the others. At the same moment, a refusal counts: to ask again is the worse mistake. */
+function put(all: Map<string, Decision>, item: Decision): void {
+ const key = keyOf(item), held = all.get(key); if (!held || item.at > held.at || item.at === held.at && item.no) all.set(key, item);
+}
+
+/**
+ * Refusals are in the vault, so a sync brings them to each device. Each device writes only its own
+ * file and reads all of them. Two devices never write one file, so a sync has nothing to choose between.
+ * A pair is kept by the ids of its images, which stay when an image or a note gets another name.
+ * There is one decision on each line, and a line that cannot be read costs only itself.
+ */
+export class Refusals {
+ private all = new Map<string, Decision>();
+ private readonly path: string;
+ private queue: Promise<unknown> = Promise.resolve();
+ constructor(private readonly app: App, device: string, private readonly now: () => number = Date.now) { this.path = `${REFUSALS_ROOT}/${device}.jsonl`; }
+
+ private readonly hearers = new Set<() => void>();
+ /** Hear when something was refused or taken back, here or on another device. */
+ subscribe(heard: () => void): () => void { this.hearers.add(heard); return () => { this.hearers.delete(heard); }; }
+ private changed(): void { for (const heard of [...this.hearers]) heard(); }
+
+ readonly refused = (a: string, b: string): boolean => this.all.get(pairKey(a, b))?.no === true;
+ /** A folder stands for the notes in it and below it, and the top of the vault for the notes that are in no folder. */
+ readonly leftOut = (note: string): boolean => this.folders().some(folder => folder ? note.startsWith(`${folder}/`) : !note.includes('/'));
+ folders(): string[] { return [...this.all.values()].flatMap(item => item.no && 'folder' in item ? [item.folder] : []).sort(); }
+ pairs(): number { return [...this.all.values()].filter(item => item.no && 'pair' in item).length; }
+
+ /** Read what every device refused. A file that cannot be read now keeps what it said before. */
+ load(): Promise<void> { return this.turn(async () => {
+  const before = JSON.stringify([...this.all]);
+  for (const file of this.app.vault.getFiles()) if (file.path.startsWith(`${REFUSALS_ROOT}/`)) try { this.take(await this.app.vault.read(file)); } catch (error) { console.warn('Image Graph refusals:', error); }
+  if (JSON.stringify([...this.all]) !== before) this.changed();
+ }); }
+ refuse(pairs: readonly Pair[], no = true): Promise<void> { return this.decide(at => pairs.map(pair => ({pair, no, at}))); }
+ leaveOut(folder: string, no = true): Promise<void> { return this.decide(at => [{folder, no, at}]); }
+ /** A folder got another name in Obsidian. */
+ follow(from: string, to: string): Promise<void> {
+  const moved = this.folders().filter(folder => folder && (folder === from || folder.startsWith(`${from}/`)));
+  return moved.length ? this.decide(at => moved.flatMap(folder => [{folder, no: false, at}, {folder: to + folder.slice(from.length), no: true, at}])) : Promise.resolve();
+ }
+
+ private take(text: string): void { for (const line of text.split(/\r?\n/)) { const item = readLine(line); if (item) put(this.all, item); } }
+ private decide(make: (at: number) => Decision[]): Promise<void> { return this.turn(async () => {
+  // A clock that went back must not make a new decision older than the one it is about.
+  const at = Math.max(this.now(), ...make(0).map(item => (this.all.get(keyOf(item))?.at ?? 0) + 1)), items = make(at); if (!items.length) return;
+  const write = (text: string): string => {
+   const own = new Map<string, Decision>(), strange: string[] = [];
+   for (const line of text.split(/\r?\n/)) { const item = readLine(line); if (item) put(own, item); else if (line.trim()) strange.push(line); }
+   for (const item of items) put(own, item);
+   return `${[...[...own.values()].map(lineOf), ...strange].join('\n')}\n`;
+  };
+  const there = (): TFile | null => { const file = this.app.vault.getAbstractFileByPath(this.path); return file && isFile(file) ? file : null; };
+  const file = there();
+  if (file) await this.app.vault.process(file, write);
+  else {
+   await ensureFolder(this.app, REFUSALS_ROOT);
+   try { await this.app.vault.create(this.path, write('')); } catch (error) { const late = there(); if (!late) throw error; await this.app.vault.process(late, write); }
+  }
+  for (const item of items) put(this.all, item);
+  this.changed();
+ }); }
+ private turn(work: () => Promise<void>): Promise<void> { const run = this.queue.then(work, work); this.queue = run.catch(() => undefined); return run; }
+}

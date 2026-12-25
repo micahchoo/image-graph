@@ -28,6 +28,8 @@ Select a region and drag one of its grips to resize it, or type the fractions un
 
 `_Image Graph/Damaged/` contains copies of damaged data files. It appears only after a repair you asked for, and the plugin never reads it.
 
+`_Image Graph/Refused/` contains the suggestions that you refused, one file for each device. See [Suggested connections](#suggested-connections).
+
 `_Image Graph/Explorations/` contains the explorations you saved, one note each. See [Save an exploration](#save-an-exploration).
 
 `_Image Graph/Exports/` contains Canvas exports and rendered snapshots.
@@ -188,6 +190,44 @@ In the graph, the arrow keys go from image to image.
 Hold Shift to add the next image to the selection.
 When one image is selected, the file explorer highlights its file, and scrolls to it if auto-reveal is on, as it does for the open note.
 The arrow keys move the images themselves while the Move tool is on.
+
+## Suggested connections
+
+When you put two images side by side in a note, you have a reason. The graph does not know it, so it asks.
+Press `N`, or select **Suggested** in the toolbar. The command palette has it as **Look at the connections that your notes suggest**.
+
+Each row is one place in one note. It shows the images, the name of the note, the heading, and why the images are there:
+
+- **Side by side**: at most six signs are between the images, such as spaces, a line end, or the marks of a list or a table. A very short word can be there too.
+- **Under one heading**: there is text between them, and the heading has at most four images.
+- **In one note**: the same, in a part of a note that has no heading.
+
+A place has two to four images. When there are more under one heading, only the images that stand side by side are a place.
+The window names the notes that have more than four images in one place. For these, [one property for all of them](#add-a-property-to-many-images) says more than lines.
+When a chain of connections already joins the images of a place, it is not shown.
+
+### Connect
+
+1. Tick the places that belong together. A press on the pictures or on the text also sets the tick.
+2. If a place has three or four images, select an image to take it out.
+3. Write the relation. The field offers the relations that you already use. Without a word, it is “same note”.
+4. Select **Connect**. The button says how many places and lines that is.
+
+Each line has two properties: `relation`, and `note` with a link to the note.
+The lines of one press are one undo. As with any connection, an image that has no companion note gets one.
+
+### Refuse
+
+**Refuse the other 10** refuses the rows on the page that have no tick. The next places then come, 12 at a time.
+The menu of a row (**⋮**) opens the note, or leaves out its folder with all folders in it.
+
+A refusal is about two images. It stays when you rename them, and when you rename the note.
+**See refused** shows the refused places that your notes still have. Tick places there to ask about them again, or put a folder back.
+A refusal is not a change to the graph, so `Ctrl` or `⌘` with `Z` does not take it back. The message after it has **Put back**.
+
+Refusals are in `_Image Graph/Refused/`. Each device writes only its own file, and reads all of them, so a sync has no conflict in them.
+When two devices say different things about the same two images, the later one counts.
+If your sync does not carry files that end in `.jsonl`, each device has only its own refusals. In Obsidian Sync, turn on **Sync all other types**.
 
 ## Four ways to explore
 

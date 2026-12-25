@@ -53,6 +53,11 @@ export function freeId(path: string, taken: {has(id: string): boolean}): string 
  return id;
 }
 
+/** Whether a picture still has the path that its id was made from. A few numbers are enough: each one is one more renamed picture that had this first name. */
+export function hasFirstName({id, path}: {id: string; path: string}): boolean {
+ return id === stableId(path) || Array.from({length: 20}, (_, n) => stableId(`${path}\n${n + 2}`)).includes(id);
+}
+
 /** The image at each path. A record whose own picture is gone gives way to the one that has its name now. */
 export function idsByPath(images: readonly ImageRecord[]): Map<string, string> {
  const ids = new Map<string, string>();

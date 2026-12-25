@@ -14,6 +14,7 @@ Explore your image vault, mark regions, and connect images with labeled relation
 - Image metadata and tags in ordinary companion Markdown notes.
 - Exploration from one image through one, two, or three connection steps.
 - Large explorations in groups: which images belong together, why, and which are the exceptions.
+- Suggested connections: images that your notes show together, for you to connect or to refuse.
 - Separate expansion of neighbors, pinned images, and path highlights.
 - Explorations saved under a name, each as a note that you can link to.
 - Search by property, tag or relation, with the values that exist offered as you type.
@@ -55,6 +56,7 @@ Later sessions reuse these thumbnails from the vault.
 | Explore an image | `E` |
 | Find images | `F` |
 | Describe images | `D` |
+| Look at suggested connections | `N` |
 | Show an exploration in groups, or as a web | `A` |
 | Save an exploration | `S` |
 | Open a saved exploration | `O` |
@@ -97,6 +99,13 @@ Select several images to write on all of them. The bar first says how many notes
 The [guide](docs/guide.md#describe-images) has the details.
 
 ![Twelve invented landscapes with the name of an artist on each. Three are selected: the new name stands on the image, and an old name is struck through. The bar says that three notes change.](https://raw.githubusercontent.com/micahchoo/image-graph/0.9.0/docs/describe.png)
+
+## Suggested connections
+
+Press `N`, or select **Suggested** in the toolbar, to see the places in your notes that show two to four images together.
+Tick the places that belong together, write a relation, and select **Connect**. **Refuse** the others, and the graph does not ask about them again.
+Nothing is written before you select a button.
+The [guide](docs/guide.md#suggested-connections) has the details.
 
 ## Explore connections
 

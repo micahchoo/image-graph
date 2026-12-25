@@ -16,7 +16,7 @@ import {say, unsay} from './say';
 import {readMarked} from './exact';
 import {DATA_ROOT, EXPORTS_ROOT, THUMBNAILS_ROOT, ensureFolder} from './folders';
 import {ANNOTATION_INDEX, annotationId, annotationPlugin, readAnnotationIndex} from './annotations';
-import {FuzzySuggestModal, type App} from 'obsidian';
+import {FuzzySuggestModal, getLinkpath, type App} from 'obsidian';
 
 /** Which note to add a block to. Cancelling answers with nothing, so nothing is written. */
 class NotePicker extends FuzzySuggestModal<TFile>{
@@ -33,20 +33,23 @@ import {exploreSize} from './layout';
 import {mirrorInExplorer} from './explorer';
 import {Drafts} from './drafts';
 import {ExplorationNotes,listNames} from './explorations';
-import {FindIndex} from './find-index';
+import {FindIndex, SlicedReading} from './find-index';
+import {Refusals, REFUSALS_ROOT} from './refusals';
+import {isOwnNote, readPlaces, type NoteImages, type NotePlaces} from './suggestions';
 import type {NoteFacts} from './facts';
 import {findBlock} from './saved-exploration';
 import {LeftExplorations,SleepingTabs,type Kept} from './exploration-session';
 import {idsByPath, isCatalogImage} from './catalog';
 import {extractionPath, findExtractionPosition, regionCrop} from './extraction';
 import {detached} from './dom';
-import {type GraphHost, type ImageRecord, type RegionRecord, type EdgeRecord, type NoteFront, type Properties, type PropertyChange, type PropertyValue, type ViewFrame} from './types';
+import {newId, type GraphHost, type ImageRecord, type PairWish, type RegionRecord, type EdgeRecord, type NoteFront, type Properties, type PropertyChange, type PropertyValue, type ViewFrame} from './types';
 
 /** One answer to what is an image: the catalog's. A TIFF the catalog held was refused here until 2026-09-21. */
 const isImage=isCatalogImage;
 const extractionEdgeId=(imageId:string,regionId:string)=>`derived-${imageId}-${regionId}`;
 /** How long changed notes wait for each other. */
 const NOTES_MS=500;
+const DEVICE_KEY='image-graph-device';
 /** Longer than a write that nobody notices. */
 const WAITS_MS=400;
 const errorMessage=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -63,6 +66,8 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  leftOnes!:LeftExplorations;
  drafts!:Drafts;
  findIndex!:FindIndex;
+ noteImages!:SlicedReading<NotePlaces>;
+ refusals!:Refusals;
  /** The newest one that was left. */
  get left():Kept|null{return this.leftOnes.list[0]??null;}
  private listeners=new Set<()=>void>();
@@ -108,10 +113,12 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   const left=new DeviceList(this.app,'left',this.window.indexedDB);this.leftOnes=new LeftExplorations(left);this.register(()=>left.close());
   // On this device too: a text that is in no note has not been said to anyone yet. It is registered before the view, so it closes after the last bar.
   this.drafts=new Drafts(new DeviceList(this.app,'describe',this.window.indexedDB),{now:()=>Date.now(),later:(work,ms)=>this.window.setTimeout(work,ms),cancel:timer=>this.window.clearTimeout(timer as number|undefined)});this.register(()=>this.drafts.close());
+  // Obsidian has no public word for this. When it stops telling the number, a panel only says less.
+  const reading=()=>Number((this.app.metadataCache as {inProgressTaskCount?:unknown}).inProgressTaskCount)>0,clock={now:()=>this.window.performance.now(),later:(work:()=>void,ms:number)=>this.window.setTimeout(work,ms),cancel:(timer:unknown)=>this.window.clearTimeout(timer as number|undefined)};
+  this.noteImages=new SlicedReading(()=>readPlaces(this.shownInNotes()),reading,clock);
+  this.refusals=new Refusals(this.app,this.device());
   this.findIndex=new FindIndex({getSnapshot:()=>this.getSnapshot(),note:image=>this.noteFacts(image),file:path=>{const file=this.app.vault.getAbstractFileByPath(path);return file instanceof TFile?file.stat:null;},
-   // Obsidian has no public word for this. When it stops telling the number, the panel only says less.
-   reading:()=>Number((this.app.metadataCache as {inProgressTaskCount?:unknown}).inProgressTaskCount)>0},
-   {now:()=>this.window.performance.now(),later:(work,ms)=>this.window.setTimeout(work,ms),cancel:timer=>this.window.clearTimeout(timer as number|undefined)});
+   reading},clock);
   this.thumbnails=new ThumbnailCache(this.app,this.app.workspace.containerEl.ownerDocument);
   /* Progress is not a change to the graph. Sending it down the data channel ran a full
    * refresh for every percent, inside draw(), once per visible image — the view redrew,
@@ -159,8 +166,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   this.addCommand({id:'create-example-connections',name:'Create example connections between twelve images',callback:()=>this.run(()=>this.seedDemo())});
   this.addCommand({id:'find-image',name:'Find images by word, property, tag or relation',callback:()=>this.run(async()=>(await this.openGraph()).findImage())});
   // What a person wrote is in its note before Obsidian goes, or at least on this device.
-  this.registerEvent(this.app.workspace.on('quit',tasks=>{this.leaving=true;/* A database that hangs must not hold Obsidian. */tasks.add(()=>Promise.race([this.drafts.flush(),new Promise<void>(done=>{this.window.setTimeout(done,3000);})]));tasks.add(()=>this.store.flush());}));
+  this.registerEvent(this.app.workspace.on('quit',tasks=>{this.leaving=true;/* A database that hangs must not hold Obsidian. */tasks.add(()=>Promise.race([this.drafts.flush(),new Promise<void>(done=>{this.window.setTimeout(done,3000);})]));tasks.add(()=>this.store.fileNamesakes().catch(()=>undefined).then(()=>this.store.flush()));}));
   this.addCommand({id:'describe-images',name:'Write a property on the images',callback:()=>this.run(async()=>(await this.openGraph()).describe())});
+  this.addCommand({id:'suggest-connections',name:'Look at the connections that your notes suggest',callback:()=>this.run(async()=>(await this.openGraph()).suggestConnections())});
   this.addCommand({id:'explore-relation',name:'Explore every connection of one relation',callback:()=>this.run(async()=>(await this.openGraph()).exploreRelationPicker())});
   this.addCommand({id:'open-exploration',name:'Open a saved exploration',callback:()=>this.run(async()=>(await this.openGraph()).pickExploration())});
   this.addCommand({id:'save-exploration',name:'Save this exploration',checkCallback:(checking)=>{const view=this.app.workspace.getActiveViewOfType(ImageGraphView);if(!view?.exploring)return false;if(!checking)view.saveExploration();return true;}});
@@ -181,28 +189,29 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    menu.addItem(item=>item.setTitle('Explore image connections').setIcon('compass').onClick(()=>this.run(async()=>{const view=await this.openGraph();const image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.exploreImage(image.id);})));
   }));
   // A value in a note is known here when Obsidian has read the note, which is after the note was written.
-  this.registerEvent(this.app.metadataCache.on('changed',(file,_text,cache)=>{const id:unknown=cache.frontmatter?.image_graph_id;if(id!==undefined||this.isNote(file.path))this.findIndex.changed();/* The note of an image under another name: a program outside Obsidian can have renamed it. */if(typeof id==='string'&&this.store.notePlace(id)!==file.path)this.notesSoon();}));
-  this.registerEvent(this.app.metadataCache.on('resolved',()=>this.findIndex.settled()));
+  this.registerEvent(this.app.metadataCache.on('changed',(file,_text,cache)=>{const id:unknown=cache.frontmatter?.image_graph_id;this.noteImages.changed();if(id!==undefined||this.isNote(file.path))this.findIndex.changed();/* The note of an image under another name: a program outside Obsidian can have renamed it. */if(typeof id==='string'&&this.store.notePlace(id)!==file.path)this.notesSoon();}));
+  this.registerEvent(this.app.metadataCache.on('resolved',()=>{this.findIndex.settled();this.noteImages.settled();}));
   this.registerEvent(this.app.vault.on('create',file=>this.scheduleRefresh(file)));
   this.registerEvent(this.app.vault.on('delete',file=>this.scheduleRefresh(file)));
   this.registerEvent(this.app.vault.on('modify',file=>{if(isImage(file.path)){this.thumbnails.invalidate(file.path);this.overviewCache.invalidate(file.path);}this.scheduleRefresh(file);}));
-  this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{this.explorations.follow(oldPath,file.path);this.leftOnes.follow(oldPath,file.path);this.thumbnails.invalidate(oldPath);await this.store.renamePath(oldPath,file.path);if([oldPath,file.path].some(path=>path===DATA_ROOT||path.startsWith(`${DATA_ROOT}/`))){this.reloadData=true;this.refreshSoon();}if(isImage(oldPath)||isImage(file.path)||file instanceof TFolder)await this.store.refreshCatalog();this.changed();})));
+  this.registerEvent(this.app.vault.on('rename',(file,oldPath)=>this.run(async()=>{this.explorations.follow(oldPath,file.path);this.leftOnes.follow(oldPath,file.path);this.noteImages.changed();this.thumbnails.invalidate(oldPath);/* Told at once, before anything is waited for: until then the graph would go by the names in the notes. */const moved=this.store.renamePath(oldPath,file.path);if(file instanceof TFolder)this.run(()=>this.refusals.follow(oldPath,file.path));await moved;if([oldPath,file.path].some(path=>path===DATA_ROOT||path.startsWith(`${DATA_ROOT}/`))){this.reloadData=true;this.refreshSoon();}if(isImage(oldPath)||isImage(file.path)||file instanceof TFolder)await this.store.refreshCatalog();this.changed();})));
   const asleep=new SleepingTabs(),look=()=>{for(const kept of asleep.closed(this.app.workspace.getLeavesOfType(VIEW_TYPE))){this.leftOnes.add(kept);this.tellLeft('The exploration in the tab you closed is not saved.','Go back to it',()=>this.goBack(kept));}};
   this.registerEvent(this.app.workspace.on('layout-change',look));this.app.workspace.onLayoutReady(look);
   // A start is the first moment to say that the last one ended in the middle of a write.
-  this.run(async()=>{await this.started;await this.offerCutNotes();await this.drafts.flush();if(this.alive&&this.drafts.count&&!this.drafts.watched)this.tellDrafts();});
+  this.run(async()=>{await this.started;await this.refusals.load();await this.offerCutNotes();await this.drafts.flush();if(this.alive&&this.drafts.count&&!this.drafts.watched)this.tellDrafts();});
   this.register(()=>{this.alive=false;unsay();this.question?.close();for(const timer of [this.refreshTimer,this.notesTimer,this.jobTimer,this.tellTimer])this.window.clearTimeout(timer);this.jobListeners.clear();this.stopCaches();this.listeners.clear();});
  }
  /** The words themselves stay in the list, so a message that goes away takes nothing with it. */
  tellDrafts():void{const n=this.drafts.count;if(n&&this.alive)say(`${n===1?'1 text is':`${n.toLocaleString()} texts are`} not written yet. ${this.drafts.trouble?`This device cannot keep ${n===1?'it':'them'} now: open Describe before you close Obsidian.`:`Describe keeps ${n===1?'it':'them'} on this device, under “Not written yet”.`}`,{stays:'draft',ms:15000,label:'Show',action:async()=>(await this.openGraph()).describe()});}
  private stopCaches(){this.thumbnails.dispose();this.overviewCache.dispose();this.sizes?.dispose();this.jobs?.dispose();}
- onunload(){this.alive=false;void this.store?.closeHistory().catch(error=>console.error('Image Graph save:',error));}
+ onunload(){this.alive=false;void this.store?.fileNamesakes().catch(()=>undefined).then(()=>this.store.closeHistory()).catch(error=>console.error('Image Graph save:',error));}
  private scheduleRefresh(file:TAbstractFile){
   // Until then these are the vault being listed, one event for each file it already had.
   if(!this.app.workspace.layoutReady)return;
   if(file.path.startsWith(`${THUMBNAILS_ROOT}/`))return;
   if(file.path.startsWith(`${DATA_ROOT}/`))this.reloadData=true;
   else if(file.path===ANNOTATION_INDEX)this.reloadAnnotations=true;
+  else if(file.path.startsWith(`${REFUSALS_ROOT}/`)){this.run(()=>this.refusals.load());return;}
   else if(isImage(file.path)&&!file.path.startsWith(`${EXPORTS_ROOT}/`))this.refreshImages=true;
   else if(this.isNote(file.path)){this.notesSoon();return;}
   else return;
@@ -243,7 +252,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  private async reconcile(when:'started'|'reloaded'){
   const {files,signature}=this.store.damageState(),before=this.knownDamage;this.knownDamage=signature;
   try{
-   await this.store.finishRenames();
+   await this.store.finishRenames();if(when==='started')await this.store.fileNamesakes();
    if(!files.length&&(when!=='reloaded'||before)){
     const renamed=await this.store.migrateCompanions();
     if(renamed)say(`Image Graph: ${renamed.toLocaleString()} companion note${renamed===1?'':'s'} renamed after ${renamed===1?'its image':'their images'}, under ${NOTES_ROOT}.`,{ms:8000});
@@ -305,12 +314,24 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   }catch(error){const message=errorMessage(error);if(message!==this.annotationWarning){this.annotationWarning=message;say(`Image Graph: ${message}`,{ms:8000});}}
  }
  private run(action:()=>Promise<unknown>){void action().catch(error=>say(`Image Graph: ${errorMessage(error)}`,{ms:8000}));}
- private changed(){if(this.alive){const images=this.getSnapshot().images;this.overviewCache?.sync(images);this.sizes?.sync(images);this.findIndex.changed();for(const listener of this.listeners)listener();}}
+ private changed(){if(this.alive){const images=this.getSnapshot().images;this.overviewCache?.sync(images);this.sizes?.sync(images);this.findIndex.changed();this.noteImages.changed();for(const listener of this.listeners)listener();}}
  getSnapshot(){return this.store.getSnapshot();}
  private noteFacts(image:ImageRecord):NoteFacts{
   const note=this.store.noteOf(image);if(note.state!=='read')return{state:note.state};
   return{state:'read',properties:note.front,tags:(this.app.metadataCache.getFileCache(note.file)?.tags??[]).map(({tag})=>tag)};
  }
+ connectPairs(wishes:readonly PairWish[]){return this.store.connectPairs(wishes);}
+ /** The images of the graph that each note of the person shows, as Obsidian has read the note. */
+ private *shownInNotes():Generator<()=>NoteImages|null>{
+  const {metadataCache}=this.app,ids=new Map(this.getSnapshot().images.flatMap(image=>image.missing?[]:[[image.path,image.id] as const]));
+  for(const file of this.app.vault.getMarkdownFiles())yield()=>{
+   const cache=metadataCache.getFileCache(file);if((cache?.embeds?.length??0)<2||isOwnNote(file.path,cache?.frontmatter))return null;
+   return{path:file.path,changed:file.stat.mtime,headings:(cache?.headings??[]).map(({heading,position})=>({text:heading,at:position.start.offset})),
+    images:(cache?.embeds??[]).flatMap(({link,position})=>{const id=ids.get(metadataCache.getFirstLinkpathDest(getLinkpath(link),file.path)?.path??'');return id===undefined?[]:[{id,from:position.start.offset,to:position.end.offset}];})};
+  };
+ }
+ /** A name for this device, for the one file of refusals that it writes. */
+ private device():string{const held:unknown=this.app.loadLocalStorage(DEVICE_KEY);if(typeof held==='string'&&/^[\w-]+$/.test(held))return held;const made=newId('device');this.app.saveLocalStorage(DEVICE_KEY,made);return made;}
  planProperty(ids:Iterable<string>,key:string){return this.store.planProperty(ids,key);}
  addProperty(ids:readonly string[],key:string,value:PropertyValue,progress?:(done:number,total:number)=>void,stop:()=>boolean=()=>false){return this.store.addProperty(ids,key,value,progress,()=>!this.alive||stop());}
  noteFront(id:string):NoteFront{return this.store.noteFront(id);}

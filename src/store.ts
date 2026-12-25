@@ -1,5 +1,5 @@
 import type {App, CachedMetadata, TFile} from 'obsidian';
-import type {EdgeRecord, GraphSnapshot, ImageRecord, NoteFront, Properties, PropertyAdded, PropertyChange, PropertyChanged, PropertyPlan, PropertyValue, RegionRecord} from './types';
+import type {EdgeRecord, GraphSnapshot, ImageRecord, NoteFront, PairsMade, PairWish, Properties, PropertyAdded, PropertyChange, PropertyChanged, PropertyPlan, PropertyValue, RegionRecord} from './types';
 import {newId} from './types';
 import {ANNOTATIONS_KEY, LINKS_KEY, RESERVED_KEYS, canonical, checkNewKey, isRecord, parseProperties, parsePropertyValue, relationOf} from './properties';
 import {NOTES_ROOT, OLD_NOTES_ROOT, PLUGIN_ROOT, baseName, companionCandidates, companionStem, companionLinks, companionPath, defaultCompanionPath, looksLikeCopy, nameInLink, sameLinks} from './links';
@@ -11,9 +11,10 @@ import {Damage, describeFile, describeRenames, endsOf, linkKey, lostConnections,
 import {freePath, readMarked, stamp, REPLACED} from './exact';
 import {nameIn, turned, turnedAs, withProperty} from './note-property';
 import {editNote, placeOf, readNote, type Edit} from './note-text';
+import {pairKey} from './suggestions';
 import {PendingRenames, renamed} from './renames';
 import {gridSize} from './layout';
-import {freeId, isCatalogImage, nextCatalog} from './catalog';
+import {freeId, hasFirstName, isCatalogImage, nextCatalog, stableId} from './catalog';
 import type {PixelSize} from './dimensions';
 
 class UnreadableNote extends Error {}
@@ -82,7 +83,7 @@ export class GraphStore {
     }
     this.images = images; this.regions = regions; this.edges = edges; this.snapshot = undefined;
     this.loaded = true;
-    this.followed.clear(); await this.followNotes(); await this.findMovedNotes();
+    this.followed.clear(); this.guessed.clear(); await this.followNotes(); await this.findMovedNotes();
     await this.refreshCatalogInternal(false);
   }
 
@@ -135,7 +136,16 @@ export class GraphStore {
    * note and the picture, and the record is then the newer of the two.
    */
   private async followNotes(): Promise<void> {
+    // Obsidian has said by which name a picture goes, and that waits for its turn. The notes have the last name already, and a name between would be carried on from there to another picture.
+    if (this.told) return;
     const {vault, metadataCache} = this.app, exists = (path: string) => vault.getAbstractFileByPath(path) !== null;
+    // The picture that a record names has come. When the note names it too, the note was the older of the two.
+    for (const [id, filed] of [...this.guessed]) {
+      const image = this.images.get(id); if (!image) { this.guessed.delete(id); continue; }
+      if (!exists(filed)) continue;
+      const note = image.metadataPath ? vault.getAbstractFileByPath(image.metadataPath) : null, front = note && isFile(note) ? metadataCache.getFileCache(note)?.frontmatter ?? await this.readFrontmatter(note).catch(() => undefined) : undefined;
+      if (!this.told && note && isFile(note) && this.linkedPath(front?.image, note.path) === filed) { this.images.set(id, {...image, path: filed}); this.guessed.delete(id); this.snapshot = undefined; }
+    }
     const lost = new Map([...this.images.values()].filter(image => this.persistedImages.has(image.id) && !exists(image.path)).map(image => [image.id, image]));
     if (!lost.size) return;
     const notes = new Map<string, Array<{note: TFile; path: string | undefined}>>();
@@ -147,11 +157,13 @@ export class GraphStore {
       const id = front?.image_graph_id;
       if (typeof id === 'string' && lost.has(id)) notes.set(id, [...notes.get(id) ?? [], {note, path: this.linkedPath(front?.image, note.path)}]);
     }
+    // One can have come while the notes were read.
+    if (this.told) return;
     const owned = new Set([...this.images.values()].filter(image => this.persistedImages.has(image.id)).map(image => image.path));
     const claims = [...notes].flatMap(([id, found]) => found.length === 1 && found[0].path && isCatalogImage(found[0].path) && exists(found[0].path) && !owned.has(found[0].path) ? [{id, path: found[0].path, metadataPath: found[0].note.path}] : []);
     for (const {id, path, metadataPath} of claims) {
       if (claims.some(other => other.id !== id && other.path === path)) continue;
-      const image = lost.get(id)!;
+      const image = lost.get(id)!; this.guessed.set(id, this.guessed.get(id) ?? image.path);
       // Only a copy of its note is there. It says where the picture is, and it is not the note.
       if (image.metadataPath && looksLikeCopy(image.metadataPath, metadataPath)) { this.images.set(id, {...image, path}); this.snapshot = undefined; continue; }
       if (image.metadataPath && image.metadataPath !== metadataPath) { this.noteMoved(image); this.followed.set(id, this.followed.get(id) ?? image.metadataPath); }
@@ -160,6 +172,12 @@ export class GraphStore {
     }
   }
 
+  /** Renames that Obsidian told and that are not done yet. */
+  private told = 0;
+  /** The vault was not read because of them. */
+  private owed = false;
+  /** Images whose picture was found by their note, with the path that their record has. A sync can have brought the record first, so nobody but a person's change writes the other path. */
+  private readonly guessed = new Map<string, string>();
   /** Images whose note was found under another name, with the name that their record keeps until `keepMoved`. */
   private readonly followed = new Map<string, string>();
   /** Images that the change which runs now writes about. The place of their notes is certain from then on. */
@@ -167,7 +185,10 @@ export class GraphStore {
   /** Where the record says the note of an image is. */
   notePlace(id: string): string | undefined { return this.images.get(id)?.metadataPath; }
   /** A sync, or a file manager, renames a note by a new file and the end of the old one. Obsidian then does not tell that it is one note. */
-  async followMovedNotes(): Promise<void> { if (this.followed.size || this.copies.size || this.withoutNote().size) await this.mutate(async () => { if (await this.findMovedNotes()) this.changed(); }); }
+  async followMovedNotes(): Promise<void> {
+    if (this.guessed.size) await this.mutate(async () => { await this.followNotes(); await this.refreshCatalogInternal(false); });
+    if (this.followed.size || this.copies.size || this.withoutNote().size) await this.mutate(async () => { if (await this.findMovedNotes()) this.changed(); });
+  }
   private withoutNote(): Map<string, ImageRecord> { return new Map([...this.images.values()].filter(image => image.metadataPath && this.lostNote(image)).map(image => [image.id, image])); }
   /** Whether the place in the record has no note, or one that does not say it is of this image. In doubt it is. */
   private lostNote(image: ImageRecord): boolean {
@@ -198,6 +219,8 @@ export class GraphStore {
       if (image && [image.metadataPath!, this.followed.get(image.id) ?? image.metadataPath!].some(place => looksLikeCopy(place, file.path))) this.copies.set(image.id, file.path);
       else if (image && this.linkedPath(front?.image, file.path) === image.path) found.set(image.id, [...found.get(image.id) ?? [], file]);
     }
+    // Of a note and the copies that a sync made of it, the names say which is the note.
+    for (const [id, files] of found) if (files.length > 1) found.set(id, files.filter(file => !files.some(other => other !== file && looksLikeCopy(other.path, file.path))));
     // One note under another name is the first one, whatever copies a sync has left beside it.
     for (const [id, files] of found) if (files.length === 1) this.copies.delete(id);
     let any = back || held !== this.copies.size;
@@ -440,6 +463,8 @@ export class GraphStore {
    * in the rows to do so, which is the whole meaning of having placed it.
    */
   private async refreshCatalogInternal(persist: boolean): Promise<void> {
+    // Read now, a picture that has got the name of another would pass for it. The last rename that waits reads the vault.
+    if (this.told) { this.owed = true; return; }
     const paths = this.app.vault.getFiles().map(file => file.path).filter(isCatalogImage).sort((a, b) => a.localeCompare(b));
     const catalogued = nextCatalog(paths, [...this.images.values()]);
     const changed = catalogued.filter(image => JSON.stringify(this.images.get(image.id)) !== JSON.stringify(image));
@@ -449,13 +474,33 @@ export class GraphStore {
   }
 
   /**
+   * A new picture under the first name of a renamed one has an id of its own. 0.8.0 and older give an
+   * id from the path alone, and one start of them would give it the words and lines of the renamed one.
+   * With a record it keeps its own id there too. This is for a start and an end of the plugin, when
+   * another version can be next. In between, a sync can be half done, and what looks new can be on its way out.
+   */
+  async fileNamesakes(): Promise<void> { await this.mutate(async () => {
+    if (this.damage.hides('images')) return;
+    // While a sync runs, the record of a rename can be here before the picture has its new name. The picture under the old name is then no new one.
+    const renamedAway = (path: string) => { const first = this.images.get(stableId(path)); return !!first && !first.missing && first.path !== path && !this.guessed.has(first.id); };
+    await this.writeMany('images', [...this.images.values()].filter(image => !image.missing && !this.persistedImages.has(image.id) && image.id !== stableId(image.path) && renamedAway(image.path)));
+  }, false); }
+
+  /**
    * Nobody asked for this write, so it never takes back a place that a person gave a moment ago:
    * another device, or this plugin before it was switched off and on. The file has the last word.
    */
   private async writeGrid(images: readonly ImageRecord[]): Promise<void> {
-    const filed = new Map<string, Stored | undefined>();
-    await this.shards.revise('images', new Map(images.map(image => this.asFiled(image)).map(image => [image.id, now => now && (image.pinned || (now as ImageRecord).pinned) ? become(entry('images', image.id, now, now).after, image) : image])), filed);
-    for (const [id, record] of filed) if (record) this.images.set(id, this.followed.has(id) ? {...record as ImageRecord, metadataPath: this.notePlace(id)} : record as ImageRecord);
+    const filed = new Map<string, Stored | undefined>(), known = (id: string) => this.guessed.get(id) ?? this.images.get(id)?.path;
+    const grid = (image: ImageRecord) => (now: Stored | undefined): Stored | undefined => {
+      if (!now) return this.asFiled(image);
+      // Another device renamed the picture, and this one has not read that yet. The whole record is newer.
+      const there = now as ImageRecord; if (there.path !== known(image.id)) return now;
+      const next = image.pinned || there.pinned ? become(entry('images', image.id, now, now).after, image) as ImageRecord : image;
+      return {...this.asFiled(next), path: there.path, ...(there.metadataPath ? {metadataPath: there.metadataPath} : {})};
+    };
+    await this.shards.revise('images', new Map(images.map(image => [image.id, grid(image)])), filed);
+    for (const [id, record] of filed) if (record) { const held = this.images.get(id)!, now = record as ImageRecord; this.images.set(id, {...now, ...(this.guessed.has(id) ? {path: held.path} : {}), ...(this.followed.has(id) ? {metadataPath: held.metadataPath} : {})}); }
   }
 
   /**
@@ -801,7 +846,12 @@ export class GraphStore {
     }
   }
 
-  async renamePath(oldPath: string, newPath: string): Promise<void> { await this.mutate(async () => {
+  async renamePath(oldPath: string, newPath: string): Promise<void> {
+    this.told++;
+    try { await this.renameTold(oldPath, newPath); } finally { this.told--; }
+    if (!this.told && this.owed) { this.owed = false; await this.refreshCatalog(); }
+  }
+  private async renameTold(oldPath: string, newPath: string): Promise<void> { await this.mutate(async () => {
     if (oldPath === newPath) return;
     const replace = (path: string) => renamed(path, oldPath, newPath);
     // A note can be there without its place in the record, when the app was stopped between the two, or a vault came without its data. Only its first name finds it, and that goes now with the image or with the note itself.
@@ -850,7 +900,9 @@ export class GraphStore {
     if (!moving.size) return;
     const used = new Set([...[...this.edges.values()].flatMap(endsOf), ...[...this.regions.values()].map(region => region.imageId)]);
     for (const gone of [...this.images.values()]) {
-      const bare = moving.get(gone.path); if (!bare || pathOf(gone) !== gone.path || this.persistedImages.has(bare.id) || used.has(bare.id) || await placeOfNote(bare)) continue;
+      const bare = moving.get(gone.path); if (!bare || pathOf(gone) !== gone.path || used.has(bare.id) || await placeOfNote(bare)) continue;
+      // A record that only keeps its id apart says nothing about the picture. One that was moved or renamed does.
+      if (this.persistedImages.has(bare.id)) { if (bare.pinned || !hasFirstName(bare) || this.damage.file('images', bare.id)) continue; await this.erase('images', bare.id); this.persistedImages.delete(bare.id); }
       this.images.delete(bare.id); this.images.set(gone.id, {...gone, missing: false}); this.snapshot = undefined; this.changed();
     }
   }
@@ -885,6 +937,27 @@ export class GraphStore {
     this.changed();
     if (kind === 'edges') { const edge = record as EdgeRecord; await this.syncLinksInternal([edge.source.imageId, edge.target.imageId], before ? [before] : []); }
   }); }
+  /**
+   * A line between each of these pairs, as one step. A pair that has a line by now keeps that one. The
+   * id comes from the pair, so two devices that accept the same place make one record and not two.
+   */
+  async connectPairs(wishes: readonly PairWish[]): Promise<PairsMade> { return this.mutate(async () => {
+    const lines = new Set([...this.edges.values()].map(({source, target}) => pairKey(source.imageId, target.imageId))), result: PairsMade = {made: 0, had: 0, gone: 0}, made: EdgeRecord[] = [];
+    for (const {pair: [a, b], properties} of wishes) {
+      const key = pairKey(a, b), id = `together-${key.replace(' ', '-')}`;
+      if ([a, b].some(end => { const image = this.images.get(end); return !image || image.missing; })) { result.gone++; continue; }
+      if (lines.has(key)) { result.had++; continue; }
+      const edge: EdgeRecord = {id: this.edges.has(id) || this.damage.file('edges', id) ? this.freshId('edges') : id, source: {imageId: a}, target: {imageId: b}, direction: 'none', properties: clone(properties)};
+      validateRecord('edges', edge, true); lines.add(key); made.push(edge);
+    }
+    if (!made.length) return result;
+    const ends = [...new Set(made.flatMap(endsOf))];
+    await this.assertSavable({edges: made.map(edge => edge.id), notes: ends}); await this.certainNotes(ends);
+    for (const id of ends) await this.ensureCompanionInternal(id);
+    await this.record(made.length === 1 ? 'make a connection' : `make ${made.length} connections`, made.map(edge => entry('edges', edge.id, undefined, edge)), async () => { await this.writeMany('edges', made); for (const edge of made) this.putMemory('edges', edge); });
+    this.changed(); await this.syncLinksInternal(ends);
+    return {...result, made: made.length};
+  }); }
   private async remove(kind: Kind, id: string, label: string): Promise<void> { await this.mutate(async () => {
     const before = this.map(kind).get(id); if (!before) return;
     await this.assertSavable({[kind]: [id]});
@@ -897,7 +970,7 @@ export class GraphStore {
   private async writeMany(kind: Kind, records: readonly Stored[]): Promise<void> {
     if (!records.length) return;
     await this.shards.write(kind, kind === 'images' ? (records as ImageRecord[]).map(image => this.asFiled(image)) : records);
-    if (kind === 'images') for (const record of records) this.persistedImages.add(record.id);
+    if (kind === 'images') for (const record of records) { this.persistedImages.add(record.id); this.guessed.delete(record.id); }
   }
   private async erase(kind: Kind, id: string): Promise<void> { await this.shards.remove(kind, id); this.map(kind).delete(id); this.snapshot = undefined; }
   private async ensureCompanionInternal(imageId: string): Promise<TFile> {

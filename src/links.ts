@@ -98,7 +98,8 @@ export function sameLinks(current: unknown, links: readonly string[]): boolean {
  */
 export function looksLikeCopy(first: string, other: string): boolean {
  const stem = first.replace(/\.md$/, '');
- if (first === other) return false;
+ // A sync gives the second version another name. The same name in another folder is the note itself, moved.
+ if (baseName(first) === baseName(other)) return false;
  if (/\.sync-conflict-\d{8}-\d{6}|\bconflicted copy\b/i.test(baseName(other))) return true;
  if (!other.startsWith(stem)) return false;
  const rest = other.slice(stem.length).replace(/\.md$/, '');

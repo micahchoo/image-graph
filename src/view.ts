@@ -12,6 +12,7 @@ import {groupTitle, sheetText, tiesOf, tiesText, type Group} from './groups';
 import {fingerprint, readBlock, savedFind, writeBlock, type SavedExploration, type SavedFind} from './saved-exploration';
 import {FindPanel} from './find-panel';
 import {findNews} from './find-news';
+import {SuggestModal} from './suggest-modal';
 import {DescribeBar} from './describe-bar';
 import {readingOrder} from './describing';
 import {PropertyModal} from './property-modal';
@@ -245,6 +246,7 @@ export class ImageGraphView extends ItemView {
   });
   button(bar,'Find',()=>this.findImage()).setAttribute('aria-label','Find images by a word, a property, a tag or a relation');
   button(bar,'Describe',()=>this.describe()).setAttribute('aria-label','Write a property on the images');
+  button(bar,'Suggested',()=>this.suggestConnections()).setAttribute('aria-label','Look at the connections that your notes suggest');
   button(bar,'Saved',()=>this.pickExploration()).setAttribute('aria-label','Open a saved exploration');
   /* One group for the five tools. Rectangle, polygon and connect had no button at all, so
    * somebody who never pressed R and never right-clicked could not draw a region. The label
@@ -351,13 +353,13 @@ export class ImageGraphView extends ItemView {
   this.unsubscribeJobs=this.host.subscribeJobs(()=>this.schedule());
   this.refresh();
  }
- async onClose():Promise<void>{this.describer?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
+ async onClose():Promise<void>{this.describer?.close();this.suggesting?.close();if(this.exploration)this.leave();else if(this.restoring)this.host.leftOnes.add(this.restoring);this.active=false;this.win.clearTimeout(this.checkTimer);this.metadataTicket++;this.clearLongPress();this.win.clearTimeout(this.zoomTimer);this.win.clearTimeout(this.foundTimer);for(const builder of this.propertyBuilders)builder.dispose();this.propertyBuilders=[];this.unsubscribe?.();this.unsubscribe=null;this.unsubscribeJobs?.();this.unsubscribeJobs=null;this.observer?.disconnect();this.observer=null;this.win.cancelAnimationFrame(this.raf);this.raf=0;this.pointers.clear();this.renderer.release();}
  private refresh(){
   if(!this.active)return;
   this.scene.refresh();this.hoverRead=null;
   if(this.draft?.kind==='resize'&&!this.scene.regions.has(this.draft.regionId))this.draft=null;
   this.fillRelations();
-  if(this.exploration)this.rebuild(false);this.fitOnce();this.schedule();this.describer?.heard();
+  if(this.exploration)this.rebuild(false);this.fitOnce();this.schedule();this.describer?.heard();this.lookForNote();
  }
  private fillRelations(){
   const value=this.exploration?.relation??this.exploration?.filter??'';this.relationSelect.empty();this.relationSelect.createEl('option',{attr:{value:''},text:this.exploration?.relation?'Leave this relation':'All relations'});for(const label of [...new Set([...this.snapshot.edges.map(relation),value])].filter(Boolean).sort())this.relationSelect.createEl('option',{attr:{value:label},text:label});this.relationSelect.value=value;
@@ -500,6 +502,12 @@ export class ImageGraphView extends ItemView {
   this.cancel();if(this.finder.open)this.finder.close();this.canvas.parentElement?.parentElement?.addClass('is-describing');
   unsay('draft');this.describer.start(here??null);
  }
+ /** Images that stand together in a note, for the person to connect or to refuse. */
+ suggestConnections(){
+  if(this.suggesting)return;this.cancel();
+  this.suggesting=new SuggestModal(this.app,this.host,()=>{this.suggesting=null;if(this.active)this.canvas.focus();});this.suggesting.open();
+ }
+ private suggesting:SuggestModal|null=null;
  /** Bring what is in hand to where it can be seen beside the bar, large enough to read what is on it. */
  private bringToHand(){
   const ids=[...this.selected],one=ids.length===1?this.positions.get(ids[0]):undefined,all=this.scene.bounds(ids),width=this.canvas.clientWidth,height=this.canvas.clientHeight;if(!all||width<MIN_VIEWPORT)return;
@@ -762,6 +770,7 @@ export class ImageGraphView extends ItemView {
    case'open':return this.pickExploration();
    case'find':return this.findImage();
    case'describe':return this.describe();
+   case'suggest':return this.suggestConnections();
    case'home':return this.exploration?this.exitExploration():this.fit();
    case'zoom':return this.zoomPreset(command.to);
    case'finish':if(this.mode==='polygon')this.finishPolygon();return;
@@ -886,6 +895,7 @@ export class ImageGraphView extends ItemView {
     if(ex.sheet)item('Go to a group…','list',()=>this.pickGroup());
     item(ex.sheet?'Show as a web':'Show in groups',ex.sheet?'git-fork':'layout-grid',()=>this.setArrange(ex.sheet?'web':'groups'));}
    item('Describe images…','pencil',()=>this.describe());
+   item('Connections that your notes suggest…','lightbulb',()=>this.suggestConnections());
    item('Fit everything','maximize',()=>this.fit());
    if(this.selected.size)item('Zoom to the selection','zoom-in',()=>this.zoomPreset('selection'));
    section();
@@ -995,7 +1005,14 @@ export class ImageGraphView extends ItemView {
   const openImage=actions.createEl('button',{text:'Open image'});openImage.onclick=()=>this.run(()=>this.host.openImage(imageId));
   const open=actions.createEl('button',{text:'Companion note'});open.onclick=()=>this.run(()=>this.host.openCompanion(imageId));
   const loading=this.inspector.createEl('p',{cls:'image-graph-inspector-sub',text:'Loading properties…'});
-  this.run(async()=>{let props:Properties;try{props=await this.host.readMetadata(imageId);}catch(error){if(this.active&&ticket===this.metadataTicket)loading.setText(error instanceof Error?error.message:String(error));return;}if(!this.active||ticket!==this.metadataTicket)return;loading.remove();let shown=props;this.propertyEditor(props,async next=>{await this.host.saveMetadata(imageId,next,shown);shown=next;},[...RESERVED_KEYS]);});
+  this.run(async()=>{let props:Properties;try{props=await this.host.readMetadata(imageId);}catch(error){if(this.active&&ticket===this.metadataTicket){loading.setText(error instanceof Error?error.message:String(error));this.whenBack={ticket,imageId,then:()=>this.renderInspector()};}return;}if(!this.active||ticket!==this.metadataTicket)return;loading.remove();let shown=props;this.propertyEditor(props,async next=>{try{await this.host.saveMetadata(imageId,next,shown);}catch(error){const front=this.host.noteFront(imageId);if(front.state!=='read'&&front.why)this.whenBack={ticket,imageId,then:()=>this.inspector.querySelector('.image-graph-inspector-status')?.setText('The note is there again. Save once more.')};throw error;}this.whenBack=null;shown=next;},[...RESERVED_KEYS]);});
+ }
+ /** The panel said that the note is away. That stands only as long as it is true. */
+ private whenBack:{ticket:number;imageId:string;then:()=>void}|null=null;
+ private lookForNote(){
+  const {whenBack}=this;if(!whenBack)return;if(whenBack.ticket!==this.metadataTicket){this.whenBack=null;return;}
+  if(this.host.noteFront(whenBack.imageId).state!=='read')return;
+  this.whenBack=null;whenBack.then();
  }
  /** A caption on the left and the control on the right, one line. */
  private field(caption:string):HTMLElement{const row=this.inspector.createEl('label',{cls:'image-graph-inspector-field'});row.createSpan({cls:'image-graph-inspector-caption',text:caption});return row;}

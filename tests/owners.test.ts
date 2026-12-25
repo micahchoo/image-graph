@@ -89,6 +89,14 @@ describe('looksLikeCopy', () => {
  });
 });
 
+describe('a note with the name of a copy, as its picture has it', () => {
+ it('is followed to another folder, because a copy has another name than the first', async () => {
+  const vault = new Vault(), path = 'a (conflicted copy).png', id = stableId(path); vault.put(path); const store = await start(vault); await say(store, id, 'mine'); await store.flush();
+  const place = noteOf('a (conflicted copy)'), was = text(vault, place); vault.files.delete(place); vault.put('Words/a (conflicted copy).md', was); await store.followMovedNotes();
+  expect(moodOf(store, id)).toBe('mine'); expect((await say(store, id, 'more')).done).toEqual([id]);
+ });
+});
+
 describe('a picture that gets the name of another', () => {
  it('keeps its own words when that one was deleted while Obsidian was closed', async () => {
   for (const between of [false, true]) {
@@ -138,7 +146,7 @@ describe('a new picture under the first name of a renamed one', () => {
  * A small model: a record owns words and connections, and a picture has one record. It knows nothing
  * of ids, places of notes or data files. SEEDS and STEPS make it longer.
  */
-type Owner = {path: string; gone: boolean; /** It was renamed once, so it has a record of its own. */ own?: true; mood?: string; lines: Set<string>};
+type Owner = {path: string; gone: boolean; /** The name that it had first, once it was renamed. */ born?: string; /** It has another name than its first, so its record says who it is. With its first name again, it is a new picture like any other. */ own?: boolean; mood?: string; lines: Set<string>};
 const {SEEDS = '60', STEPS = '30', FIRST = '1'} = process.env;
 const random = (seed: number) => () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
 async function walk(seed: number): Promise<void> {
@@ -162,7 +170,7 @@ async function walk(seed: number): Promise<void> {
   connect: async () => { const [a, b] = [pick(there()), pick(there())]; if (!a || a === b) return false; const id = `l${++n}`; await store.upsertEdge(line(id, idOf(a), idOf(b))); a.lines.add(id); b.lines.add(id); for (const owner of [a, b]) if (owner.mood === undefined) { owner.mood = `m${++n}`; await say(store, idOf(owner), owner.mood); } },
   rename: async () => {
    const owner = pick(there()), to = pick(free()); if (!owner || !to || goneAt(to).length > 1) return false; const [gone] = goneAt(to), from = owner.path; log.push(`${from} to ${to}`);
-   if (bare(owner) && gone) { owners = owners.filter(other => other !== owner); gone.gone = false; } else { owner.path = to; owner.own = true; }
+   if (bare(owner) && gone) { owners = owners.filter(other => other !== owner); gone.gone = false; } else { owner.born ??= from; owner.path = to; owner.own = owner.born !== to; }
    await rename(vault, store, from, to); forget();
   },
   delete: async () => { const owner = pick(there()); if (!owner || there().length < 2) return false; log.push(owner.path); vault.files.delete(owner.path); await store.refreshCatalog(); owner.gone = true; },
@@ -190,4 +198,60 @@ async function walk(seed: number): Promise<void> {
  };
  for (let step = 0; step < Number(STEPS); step++) { const act = pick(Object.keys(acts)); log.push(act); if (await acts[act]() === false) { log.pop(); continue; } await store.flush(); await check('now'); if (step % 5 === 4) { store = await start(vault); forget(); await check('after a start'); } }
 }
+describe('renames that come quicker than the graph can hear of them', () => {
+ /** Obsidian tells of a rename in the moment that it knows the new name, and changes the links in the notes a little later. */
+ const links = (vault: Vault, from: string, to: string) => { for (const file of vault.files.values()) if (file.path.endsWith('.md')) file.text = file.text.split(`[[${from}]]`).join(`[[${to}]]`); };
+ it('leave the words and lines of each picture with it, whatever the graph reads meanwhile', async () => {
+  const faults: string[] = [];
+  for (let seed = 1; seed <= 150; seed++) {
+   const r = random(seed), pick = <T>(all: readonly T[]) => all[Math.floor(r() * all.length)], {vault, store} = await world(), at = new Map([...'abcd'].map(name => [name, png(name)])), log: string[] = [];
+   const work: Array<Promise<unknown>> = [], read = () => { const act = pick(['refreshCatalog', 'load', 'followMovedNotes', 'nothing'] as const); log.push(act); if (act !== 'nothing') work.push(store[act]()); };
+   for (let n = 0; n < 4; n++) {
+    const who = pick([...at.keys()]), from = at.get(who)!, to = pick([...'abcdxyz'].map(png).filter(path => ![...at.values()].includes(path)));
+    log.push(`${from} to ${to}`); read(); for (let waits = Math.floor(r() * 8); waits; waits--) await Promise.resolve();
+    vault.rename(from, to); at.set(who, to); work.push(store.renamePath(from, to)); if (r() < .5) read(); if (r() < .3) await Promise.resolve();
+    links(vault, from, to); work.push(store.refreshCatalog());
+   }
+   await Promise.all(work); await store.refreshCatalog(); await store.flush();
+   for (const [when, now] of [['now', store], ['after a start', await start(vault)]] as const) for (const [who, path] of at) {
+    const id = idAt(now, path), mood = id && moodOf(now, id), lines = id ? linesOf(now, id).join() : '';
+    if (mood !== who || lines !== ('ab'.includes(who) ? 'ab' : 'cd')) faults.push(`seed ${seed} ${when}: ${path} is ${who}, and has “${mood}” and ${lines}. ${log.join(', ')}`);
+   }
+  }
+  expect(faults.slice(0, 5)).toEqual([]);
+ }, 120000);
+});
+
+const records = (vault: Vault) => [...vault.files.values()].filter(file => /Data\/images-/.test(file.path)).flatMap(file => (JSON.parse(file.text) as {records: Array<{id: string; path: string}>}).records);
+describe('what an earlier release makes of the records', () => {
+ /** How 0.8.0 gives an id to a picture that has no record: from the path alone, also when a renamed picture has that id. */
+ const idIn08 = (vault: Vault, path: string) => records(vault).find(image => image.path === path)?.id ?? stableId(path);
+ it('never gives the id of a renamed picture to the new one that has its first name', async () => {
+  const {vault, store} = await world(); await rename(vault, store, 'b.png', 'A1.png'); vault.put('b.png'); await store.refreshCatalog(); await store.fileNamesakes();
+  expect(idIn08(vault, 'A1.png')).toBe(B); expect(idIn08(vault, 'b.png')).not.toBe(B); expect(idIn08(vault, 'b.png')).toBe(idAt(store, 'b.png'));
+ });
+ it('also when the new one came while Obsidian was closed', async () => {
+  const {vault, store} = await world(); await rename(vault, store, 'b.png', 'A1.png'); await store.flush(); vault.put('b.png');
+  const next = await start(vault); await next.fileNamesakes(); expect(idIn08(vault, 'b.png')).not.toBe(B);
+ });
+ it('writes no record for any other new picture', async () => {
+  const {vault, store} = await world(); vault.put('new.png'); await store.refreshCatalog(); await store.fileNamesakes(); expect(records(vault).some(image => image.path === 'new.png')).toBe(false);
+ });
+});
+
+describe('a record that a sync brought before the pictures and the notes', () => {
+ it('keeps its path, and the picture has its words when all has come', async () => {
+  const one = await world(), files = () => new Map([...one.vault.files].map(([path, file]) => [path, file.text]));
+  const other = new Vault(); for (const [path, words] of files()) other.put(path, words); const store = await start(other);
+  await rename(one.vault, one.store, 'b.png', 'n1.png'); await rename(one.vault, one.store, 'c.png', 'b.png'); await one.store.flush(); const after = files();
+  const shard = (id: string) => [...after.keys()].find(path => /Data\/images-/.test(path) && after.get(path)!.includes(id))!;
+  const bring = async (path: string) => { other.put(path, after.get(path)); if (path.includes('/Data/')) await store.load(); else if (path.endsWith('.png')) await store.refreshCatalog(); else await store.followMovedNotes(); await store.flush(); };
+  // A picture that nobody asked about moves the rows, and with them the place of each picture is written.
+  await bring(shard(B)); other.files.delete('c.png'); other.put('0.png'); await store.refreshCatalog(); await store.flush();
+  expect(records(other).find(image => image.id === B)?.path).toBe('n1.png');
+  for (const path of [shard(C), ...[...after.keys()].filter(path => ![shard(B), shard(C), 'n1.png'].includes(path) && after.get(path) !== text(other, path)), 'n1.png']) await bring(path);
+  for (const now of [store, await start(other)]) { expect(moodOf(now, idAt(now, 'n1.png'))).toBe('b'); expect(moodOf(now, idAt(now, 'b.png'))).toBe('c'); }
+ });
+});
+
 describe('random work', () => { it(`leaves the words of each picture with it, seeds from ${FIRST}`, async () => { for (let seed = Number(FIRST); seed < Number(FIRST) + Number(SEEDS); seed++) await walk(seed); }, 600000); });

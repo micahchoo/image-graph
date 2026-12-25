@@ -131,6 +131,14 @@
 @media(max-width:700px){
  .image-graph-tool-label{display:none}
 }
+/* A pane can be narrow in a wide window, where the rules for a small screen say nothing. Its buttons go to a second row, so that each one can be reached. */
+.image-graph-root{container:image-graph / inline-size}
+@container image-graph (max-width:1120px){
+ .image-graph-toolbar .image-graph-tool-label{display:none}
+}
+@container image-graph (max-width:760px){
+ body:not(.is-phone) .image-graph-toolbar{flex-wrap:wrap}
+}
 @media(max-width:600px){
  .image-graph-inspector{top:auto;bottom:8px;right:8px;width:calc(100% - 16px);max-height:45%}
  .image-graph-toolbar{overflow-x:auto;white-space:nowrap}
@@ -283,3 +291,40 @@
 }
 /* In a low window, or above the keyboard of a phone, the image that is written on needs the room more than the offers do. */
 @media(max-height:560px){.image-graph-describe,.image-graph-damage:not(.is-hidden)~.image-graph-describe{max-height:max(138px,46%)}}
+
+/* Suggested connections ---------------------------------------------------- */
+.modal.image-graph-suggest{width:min(760px,94vw);max-height:88vh}
+.image-graph-suggest .modal-content{display:flex;flex-direction:column;min-height:0;gap:8px;overflow:hidden}
+.image-graph-suggest .is-hidden{display:none}
+.image-graph-suggest-lead{margin:0;color:var(--text-muted);font-size:var(--font-ui-small)}
+.image-graph-suggest-list{flex:1 1 auto;min-height:120px;overflow-y:auto;border-block:1px solid var(--background-modifier-border)}
+.image-graph-suggest-row{display:flex;align-items:center;gap:10px;padding:8px 4px;border-bottom:1px solid var(--background-modifier-border)}
+.image-graph-suggest-row:last-child{border-bottom:0}
+.image-graph-suggest-row.is-ticked{background:var(--background-modifier-hover)}
+.image-graph-suggest-tick{display:flex;flex:none;align-items:center;padding:10px 6px}
+.image-graph-suggest-tick input{margin:0}
+.image-graph-suggest-pictures{display:flex;flex:none;gap:4px}
+.image-graph-suggest-picture,.image-graph-suggest button.image-graph-suggest-picture{flex:none;width:72px;height:72px;padding:0;border:1px solid var(--background-modifier-border);border-radius:var(--radius-s);background:var(--background-secondary);box-shadow:none;cursor:pointer;overflow:hidden}
+.image-graph-suggest button.image-graph-suggest-picture:hover,.image-graph-suggest button.image-graph-suggest-picture:focus-visible{border-color:var(--interactive-accent)}
+.image-graph-suggest-picture canvas{display:block;width:100%;height:100%}
+.image-graph-suggest button.image-graph-suggest-picture.is-out{border-style:dashed}
+.image-graph-suggest-picture.is-out canvas{opacity:.2}
+.image-graph-suggest-text{flex:1;min-width:0;cursor:pointer;overflow-wrap:anywhere}
+.image-graph-suggest-title{font-weight:var(--font-semibold)}
+.image-graph-suggest-sub{color:var(--text-muted);font-size:var(--font-ui-smaller)}
+.image-graph-suggest-more{flex:none}
+.image-graph-suggest-foot{flex:none;display:flex;flex-direction:column;gap:6px;padding:3px}
+.image-graph-suggest-foot .image-graph-name-problem{min-height:0;margin:0}
+.image-graph-suggest-foot .image-graph-many-field input{flex:1;min-width:0}
+.image-graph-suggest-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.image-graph-suggest-buttons button{height:auto;min-height:var(--input-height);white-space:normal}
+.image-graph-suggest-other{margin-inline-start:auto}
+@media(max-width:600px){
+ /* The pictures are what a person looks at, so they get the width, and the words go below them. */
+ .image-graph-suggest-order{display:none}
+ .image-graph-suggest-row{flex-wrap:wrap;gap:4px 8px}
+ .image-graph-suggest-pictures{flex:1}
+ .image-graph-suggest-picture,.image-graph-suggest button.image-graph-suggest-picture{width:64px;height:64px}
+ .image-graph-suggest-text{flex:1 1 100%;order:1;padding-inline-start:8px}
+ .image-graph-suggest-buttons button{min-height:40px}
+}

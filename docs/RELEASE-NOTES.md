@@ -1,3 +1,36 @@
+# 0.10.0
+
+Your notes suggest connections.
+
+- When you put two images side by side in a note, they belong together for a reason that the graph does not know. The graph now shows you such places, and you decide. Select **Suggested** in the toolbar, or press `N`.
+- Each row is one place: the images, the note with its heading, and why the images are there, for example “Side by side”. Tick the rows that belong together, write one relation for them, and select **Connect**. The button says how many places and lines that is. If you write nothing, the relation is “same note”.
+- Select **Refuse the other 10** for the rows without a tick, and the next rows come. There are at most 12 at a time. Images that stand side by side come first, then the notes that you changed last.
+- With three or four images in a row, select an image to take it out. The others are connected, and that image is not suggested with them again.
+- Nothing is written before you select a button. The graph does not remind you of suggestions. Only the window says how many places there are.
+- All lines of one press are one undo. Each line has the note as a property, with the name that the note has at that moment.
+- A refusal lasts. It stays when you rename the image or the note, and a sync brings it to your other devices. **See refused** shows the refused places that your notes still have, to ask about them again.
+- The menu of a row can leave out the folder of the note, for example a folder of daily notes.
+
+Limits:
+
+- A place has two to four images: those under one heading, or, when there are more under it, those that stand side by side. A longer row or a collection is not suggested, and the window names the note. We counted this on invented notes: every pair of images in a note gave about 47,600 pairs, and 1 in 100 was meant. With this rule it was about 500 pairs, and 83 to 90 in 100 were meant. Your notes can be different.
+- Only images that a note shows count (`![[image]]`), not links to images. Images in a comment (`%%`) and in your templates count too: refuse them, or leave out the folder of your templates.
+- A refusal is about the two images, not about the note. Another note with the same two images does not suggest them again.
+- If you rename an image outside Obsidian, and it has no note in the graph, its refusals are lost.
+- **Undo** in the message after **Connect** takes back the lines and also the refusals of that press. `Ctrl` or `⌘` with `Z` takes back only the lines.
+
+Also corrected:
+
+- When you renamed images one after another so that one got the name that another had just left (a to z, b to a, c to b), the words and connections of one could go to another for good. It happened in about 4 of 100 such chains, also in earlier versions. The graph went by the names in the notes while renames were still waiting. It now waits until they are done.
+- When a sync brought the files of a renamed image one after another, the graph could write an older name of the image over the newer one. Then words and connections could go to the wrong image. The graph no longer writes a name that it only guessed.
+- When you renamed an image and then put a new picture under its first name, a start with an earlier version could give the words of the one to the other. The graph now writes down which is which when it closes and when it starts. If Obsidian is stopped by force before that, the earlier version can still confuse them.
+- When the panel of an image said that its note was away, it still said so after the note was back.
+- When you moved a note with a name such as “harbour 2” to another folder, the graph took it for a copy, and told you to give it the name that it had.
+- When the note of an image was renamed outside Obsidian and a sync made a copy of it with a name such as “harbour (conflict 2026-12-23)”, the graph used neither, and the next change made a second note. It now uses the one that is not the copy.
+- In a narrow pane, some buttons of the toolbar could not be reached. The toolbar now shows the tools without their names, and uses a second row when it must.
+
+Your data files have the same form as before, and 0.9.0 can open them. 0.9.0 does not read the refusals, and leaves them as they are. Tested in a desktop vault and in phone emulation. No screen reader and no real phone was used, and the sync was tested with files that were written on the disk, not with two devices.
+
 # 0.9.0
 
 See what belongs together among hundreds of connected images.

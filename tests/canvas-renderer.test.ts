@@ -5,6 +5,7 @@ vi.mock('obsidian', () => ({}));
 import {CanvasRenderer, type FrameState} from '../src/canvas-renderer';
 import type {Palette} from '../src/presentation';
 import {GraphScene} from '../src/scene';
+import {Exploration} from '../src/exploration';
 import {imageSelection} from '../src/selection';
 import {recordingContext} from './fake-canvas';
 import type {EdgeRecord, GraphSnapshot, ImageRecord, RegionRecord, RegionShape} from '../src/types';
@@ -47,6 +48,29 @@ describe('a frame', () => {
   expect(calls).toContain('fillStyle="#bg"');
   expect(calls.some(call => call.startsWith('fillRect(0,0,800,600)'))).toBe(true);
   expect(result.visible).toBe(2);
+ });
+
+ it('writes from left to right, whatever the direction of the page', () => {
+  const {calls} = build({images: [image('a')]}), at = (call: string) => calls.indexOf(call), text = calls.findIndex(call => call.startsWith('fillText'));
+  expect(at('textAlign="left"')).toBeGreaterThan(-1); expect(at('direction="ltr"')).toBeGreaterThan(-1); expect(text).toBeGreaterThan(Math.max(at('textAlign="left"'), at('direction="ltr"')));
+ });
+ it('writes no line label over the title of a group', () => {
+  // The line runs from one image to the other in the strip of the title: the middle of it is the word.
+  const ids = Array.from({length: 45}, (_, n) => `i${n}`), full: GraphSnapshot = {images: ids.map(id => image(id)), regions: [], edges: ids.slice(1).map((id, n) => edge(`e${n}`, 'i0', id))};
+  const {scene, renderer} = build(full); scene.exploration = Exploration.fromRelation(full, 'resembles', null); scene.rebuildExploration();
+  const {box} = scene.groups[0], strip = scene.strip, camera = {scale: 1, x: 90 - box.x, y: 90 - box.y};
+  scene.positions.set('i0', {x: box.x, y: box.y + strip * .6, width: 1, height: 1}); scene.positions.set('i1', {x: box.x + 300, y: box.y + strip * .6, width: 1, height: 1}); scene.moved();
+  scene.setSelection({kind: 'edge', id: 'e0'}); const {ctx, calls} = recordingContext();
+  renderer.paint(ctx, scene, {camera, width: 800, height: 600, ratio: 1, palette: PALETTE, mode: 'select', hovered: null, hoveredEdge: null, dragKind: null, marquee: null, draft: null, zooming: false, highlight: new Set(), found: null, plate: null});
+  const words = calls.filter(call => call.startsWith('fillText')).map(call => { const [, text, x, y] = call.match(/^fillText\("(.*)",(.+),(.+)\)$/)!; return {text, x: Number(x), y: Number(y), width: text.length * 6}; });
+  const title = words.find(word => word.text.startsWith('45 images'))!, label = words.find(word => word.text === 'resembles'); expect(title).toBeDefined(); expect(label).toBeDefined();
+  expect(Math.abs(label!.y - title.y) > 14 || label!.x > title.x + title.width || label!.x + label!.width < title.x).toBe(true);
+ });
+ it('gives a small group at least its number, and nothing where a number has no room', () => {
+  const ids = Array.from({length: 45}, (_, n) => `i${n}`), full: GraphSnapshot = {images: ids.map(id => image(id)), regions: [], edges: ids.slice(1).map((id, n) => edge(`e${n}`, 'i0', id))};
+  const {scene, renderer} = build(full); scene.exploration = Exploration.fromRelation(full, 'resembles', null); scene.rebuildExploration();
+  const wrote = (strip: number) => { const {ctx, calls} = recordingContext(); renderer.paint(ctx, scene, {camera: {x: 0, y: 0, scale: strip / scene.strip}, width: 800, height: 600, ratio: 1, palette: PALETTE, mode: 'select', hovered: null, hoveredEdge: null, dragKind: null, marquee: null, draft: null, zooming: false, highlight: new Set(), found: null, plate: null}); return calls.filter(call => call.startsWith('fillText')).length; };
+  expect([wrote(20), wrote(6.8), wrote(5)]).toEqual([1, 1, 0]);
  });
 
  it('draws nothing but the background for an empty vault', () => {

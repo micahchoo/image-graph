@@ -130,7 +130,7 @@ describe('the same graph', () => {
  });
  it('keeps 1 image and as many as can be shown of 400', () => {
   for (const ids of [['i1'], wide.images.map(item => item.id)]) {
-   const ex = Exploration.fromImages(wide, ids, HOME)!; ex.rebuild(wide);
+   const ex = Exploration.fromImages(wide, ids, HOME)!; ex.setArrange('web'); ex.rebuild(wide);
    const back = reopen(ex.toSaved(wide, NOTHING, VIEW), other)!;
    expect(back.graph.ids).toEqual(ex.graph.ids); for (const [id, at] of ex.positions) expect(Math.hypot(back.positions.get(id)!.x - at.x, back.positions.get(id)!.y - at.y)).toBeLessThan(.01); expect(back.graph.ids.length).toBeLessThanOrEqual(EXPLORE_LIMIT);
   }
@@ -156,7 +156,7 @@ describe('a place that a person gave', () => {
  });
  it('is not the one that the limit leaves out', () => {
   const images = Array.from({length: 200}, (_, n) => image(`i${n}`)), star = (from: number, count: number) => Array.from({length: count}, (_, n) => ({...edge('i0', `i${n + from}`), id: `edge-${String(n + from).padStart(3, '0')}`}));
-  const now = {images, regions: [], edges: star(20, 149)}, ex = Exploration.fromImages(now, ['i0'], HOME)!; ex.rebuild(now); move(ex, 'i168', 2222, 1);
+  const now = {images, regions: [], edges: star(20, 149)}, ex = Exploration.fromImages(now, ['i0'], HOME)!; ex.setArrange('web'); ex.rebuild(now); move(ex, 'i168', 2222, 1);
   const more = {...now, edges: star(1, 168)}, back = reopen(ex.toSaved(now, NOTHING, VIEW), more)!;
   expect(back.graph.ids.length).toBe(EXPLORE_LIMIT); expect(places(back)).toEqual(places(ex)); expect(back.graph.beyond).toBe(19);
   // The person asks another question: only what they placed stays, and the rest is the nearest.
@@ -185,7 +185,7 @@ describe('what changed since', () => {
   expect(reopen(back.toSaved(now, NOTHING, VIEW), now)!.graph.ids).toEqual(back.graph.ids); expect(reopen(saved, {...chain, edges: []})).toBeNull();
  });
 });
-it('says how many starting images the limit left out', () => {
+it('counts the starting images that the limit of a web left out', () => {
  const many = graph('', []); many.images = Array.from({length: 500}, (_, n) => image(`i${n}`));
- expect(Exploration.fromImages(many, many.images.map(item => item.id), HOME)!.leftOut).toBe(350); expect(Exploration.fromImages(chain, ['a'], HOME)!.leftOut).toBe(0);
+ const ex = Exploration.fromImages(many, many.images.map(item => item.id), HOME)!; expect(ex.graph.beyond).toBe(0); ex.setArrange('web'); ex.rebuild(many); expect(ex.graph.beyond).toBe(350);
 });

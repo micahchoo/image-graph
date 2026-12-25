@@ -62,6 +62,13 @@ describe('the derived catalog', () => {
   expect(catalog.find(image => image.path === 'b.png')?.missing).toBe(false);
  });
 
+ it('gives a picture to the record that has it, and not to one whose own picture is gone, which stays', () => {
+  const gone = {...held('a.png', {metadataPath: 'Notes/a.md'}), missing: true}, renamed = {...held('b.png'), path: 'a.png'};
+  for (const records of [[gone, renamed], [renamed, gone]]) {
+   const catalog = nextCatalog(['a.png'], records); expect(catalog.map(image => [image.id, image.path, image.missing])).toEqual([[renamed.id, 'a.png', false], [gone.id, 'a.png', true]]);
+  }
+ });
+
  it('un-marks one whose file came back', () => {
   const gone = nextCatalog([], [held('a.png')]);
   expect(gone[0].missing).toBe(true);

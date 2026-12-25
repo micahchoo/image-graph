@@ -91,6 +91,20 @@ export function sameLinks(current: unknown, links: readonly string[]): boolean {
  return Array.isArray(current) && current.length === links.length && current.every((item, index) => item === links[index]);
 }
 
+/**
+ * Whether a note has the name that a sync gives to a second version of `first`: in the same folder,
+ * the same name with “conflict”, a date in brackets, a number or “copy” behind it. Two of these
+ * names can come from nothing but a sync, so they need no `first` to be known.
+ */
+export function looksLikeCopy(first: string, other: string): boolean {
+ const stem = first.replace(/\.md$/, '');
+ if (first === other) return false;
+ if (/\.sync-conflict-\d{8}-\d{6}|\bconflicted copy\b/i.test(baseName(other))) return true;
+ if (!other.startsWith(stem)) return false;
+ const rest = other.slice(stem.length).replace(/\.md$/, '');
+ return !rest.includes('/') && (/conflict/i.test(rest) || /^ ?\(.*\d{4}[-. ]?\d{2}[-. ]?\d{2}.*\)$/.test(rest) || /^ ?\(\d{1,3}\)$/.test(rest) || /^[ _-]\d{1,3}$/.test(rest) || /^[ _-]+(?:- )?copy(?: \d+| \(\d+\))?$/i.test(rest));
+}
+
 /** A wikilink to an Image Annotation region's note, labelled with the region. */
 export function regionNoteLink(notePath: string, label: string): string {
  return `[[${notePath.replace(/\.md$/, '')}|${alias(label)}]]`;
@@ -125,5 +139,7 @@ export function companionStem(imagePath: string, imageId: string, articlePath?: 
 }
 
 export function baseName(path: string): string { return (path.split('/').pop() ?? path).replace(/\.[^.]+$/, ''); }
+/** How a link that names this image ends. */
+export function nameInLink(image: ImageRecord): string { return ` · ${alias(baseName(image.path))}]]`; }
 /** A relation is the owner's text, and `|` or `]]` inside an alias would end the link early. */
 function alias(text: string): string { return text.replace(/[[\]|]/g, ' ').replace(/\s+/g, ' ').trim(); }

@@ -20,11 +20,15 @@ export function nextCatalog(paths: readonly string[], existing: readonly ImageRe
  const present = new Set(paths);
  const byPath = new Map<string, ImageRecord>();
  // Two records can name one picture, when an old data file comes back after the picture was
- // saved again. The one with a note is the one its regions and connections were made on.
- for (const image of existing) { const held = byPath.get(image.path); if (!held || image.metadataPath || !held.metadataPath) byPath.set(image.path, image); }
+ // saved again. The one with a note is the one its regions and connections were made on. And a
+ // picture can get the name of one that is gone: it is then not the gone one that has it. When the
+ // records do not say which one is gone, it is the one that had the name from the beginning.
+ const rank = (image: ImageRecord) => (image.missing ? 0 : 4) + (image.metadataPath ? 2 : 0) + (image.id === stableId(image.path) ? 0 : 1);
+ for (const image of existing) { const held = byPath.get(image.path); if (!held || rank(image) >= rank(held)) byPath.set(image.path, image); }
+ const taken = new Set(existing.map(image => image.id));
  const catalogued: ImageRecord[] = paths.map(path => {
   const prior = byPath.get(path);
-  return prior ? {...prior, path, missing: false} : {id: stableId(path), path, x: 0, y: 0, ...gridSize(undefined)};
+  return prior ? {...prior, path, missing: false} : {id: freeId(path, taken), path, x: 0, y: 0, ...gridSize(undefined)};
  });
  // A placed image keeps its position, which is the whole meaning of having placed it, and so
  // it takes no slot in the rows the others wrap into.
@@ -35,8 +39,25 @@ export function nextCatalog(paths: readonly string[], existing: readonly ImageRe
  }));
  // A record whose file has gone is marked, never dropped: its regions and connections are
  // still the owner's, and the file may come back.
- for (const old of existing) if (!present.has(old.path)) next.set(old.id, {...old, missing: true});
+ for (const old of existing) if (!present.has(old.path) || (old.missing || old.metadataPath) && !next.has(old.id)) next.set(old.id, {...old, missing: true});
  return [...next.values()];
+}
+
+/**
+ * The id for a picture that has no record. A renamed picture keeps the id of its first name, so a
+ * new picture under that name gets another one: also from the path alone, so that it is the same at each start.
+ */
+export function freeId(path: string, taken: {has(id: string): boolean}): string {
+ let id = stableId(path);
+ for (let n = 2; taken.has(id); n++) id = stableId(`${path}\n${n}`);
+ return id;
+}
+
+/** The image at each path. A record whose own picture is gone gives way to the one that has its name now. */
+export function idsByPath(images: readonly ImageRecord[]): Map<string, string> {
+ const ids = new Map<string, string>();
+ for (const {id, path, missing} of images) if (!missing || !ids.has(path)) ids.set(path, id);
+ return ids;
 }
 
 /** Every image outside the plugin's own folder, plus the regions it extracted into it. */

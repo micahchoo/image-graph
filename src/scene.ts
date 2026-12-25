@@ -1,11 +1,13 @@
 import type {EdgeRecord, Endpoint, GraphData, GraphSnapshot, ImageRecord, Point, Rect, RegionRecord} from './types';
 import {containsRegion} from './region-shape';
 import {Exploration} from './exploration';
+import {sheetBounds, titleAt, type Group} from './groups';
+import {relationOf} from './properties';
 import {boundsOf} from './geometry';
 import {imageCaptions} from './presentation';
 import {LANE, distanceToPath, routeOrthogonal} from './routing';
 import {SpatialIndex} from './spatial';
-import {NOTHING, prune, selectTarget, selectedImages, type Selection} from './selection';
+import {NOTHING, imageSelection, prune, selectTarget, selectedImages, type Selection} from './selection';
 
 /** What a pointer resolved to: a picture or one of its regions, or a connection. */
 export type Hit = {endpoint: Endpoint} | {edge: EdgeRecord};
@@ -13,6 +15,8 @@ export type Hit = {endpoint: Endpoint} | {edge: EdgeRecord};
 export {ROUTE_LIMIT} from './routing';
 /** How near the pointer must come to a connection, in screen pixels. */
 export const REACH = 7;
+/** Above this many, the lines of what is selected cover the groups that they cross. The bright images say the same. */
+export const LINES_LIMIT = 40;
 /** Whole-vault positions snap to this grid. */
 const GRID = 40;
 
@@ -97,6 +101,39 @@ export class GraphScene {
  get positions(): Map<string, Rect> { return this.exploration?.positions ?? this.wholePositions; }
  shownIds(): readonly string[] { return this.exploration?.graph.ids ?? this.wholeIds; }
  shownEdges(): readonly EdgeRecord[] { return this.exploration?.graph.edges ?? this.data.edges; }
+
+ // ---- groups -----------------------------------------------------------------------------
+
+ get groups(): readonly Group[] { return this.exploration?.sheet?.groups ?? []; }
+ /** All of the groups, with their titles, or null in a web. */
+ get sheetBounds(): Rect | null { const sheet = this.exploration?.sheet; return sheet ? sheetBounds(sheet) : null; }
+ get strip(): number { return this.exploration?.sheet?.strip ?? 0; }
+ /** The group whose title is under a point. An image or a line is something else. */
+ groupAt(p: Point): Group | null { const sheet = this.exploration?.sheet; return sheet ? titleAt(sheet, p) : null; }
+ /** Whether every image of a group is in the selection. A right click on its title then acts on the selection, as on a selected image. */
+ holdsGroup(group: Group): boolean { return this.current.kind === 'images' && group.images.every(id => this.currentImages.has(id)); }
+ /** Select the images of a group. With `more` they are added, or taken out when all of them are in, as a press with Shift does with one image. */
+ selectGroup(group: Group, more: boolean): void {
+  const held = more && this.current.kind === 'images' ? [...this.currentImages] : [], own = new Set(group.images);
+  this.setSelection(imageSelection(more && this.holdsGroup(group) ? held.filter(id => !own.has(id)) : [...held, ...group.images]));
+ }
+ private lit: {selection: Selection; edges: readonly EdgeRecord[]; filter: string; lines: readonly EdgeRecord[]; ties: number; bright: ReadonlySet<string> | null} | null = null;
+ /** What the selection is connected with, in groups. The same objects until one of the three it comes from changes, because the canvas compares them. */
+ private focus() {
+  const ex = this.exploration, edges = this.shownEdges(), filter = ex?.filter ?? '', selection = this.current, held = this.lit;
+  if (held && held.selection === selection && held.edges === edges && held.filter === filter) return held;
+  const chosen = this.currentImages, wanted = filter ? edges.filter(edge => relationOf(edge.properties) === filter) : edges;
+  const touching = selection.kind === 'edge' ? edges.filter(edge => edge.id === selection.id) : chosen.size ? wanted.filter(edge => chosen.has(edge.source.imageId) || chosen.has(edge.target.imageId)) : filter ? wanted : null;
+  const bright = touching && new Set([...chosen, ...touching.flatMap(edge => [edge.source.imageId, edge.target.imageId])]);
+  const own = selection.kind !== 'none' && touching && touching.length <= LINES_LIMIT ? touching : [];
+  return this.lit = {selection, edges, filter, lines: own, ties: touching?.length ?? 0, bright};
+ }
+ /** The connections that have a line on the canvas. In groups that is what the selection is connected by, because the place of the images says the rest. */
+ lines(): readonly EdgeRecord[] { return this.exploration?.sheet ? this.focus().lines : this.shownEdges(); }
+ /** In groups: the images that stay bright beside the selection, or null when all do. */
+ bright(): ReadonlySet<string> | null { return this.exploration?.sheet ? this.focus().bright : null; }
+ /** How many connections the selection has that are not drawn as lines. */
+ get unlined(): number { if (!this.exploration?.sheet || this.current.kind === 'none') return 0; const {ties, lines} = this.focus(); return ties - lines.length; }
 
  /** The grid over the shown rectangles. Rebuilt when the layout changes, never per frame. */
  spatial(): SpatialIndex {
@@ -191,8 +228,11 @@ export class GraphScene {
   */
  hit(p: Point, scale: number, endpoints: (edge: EdgeRecord) => {source: Point; target: Point}): Hit | null {
   const endpoint = this.endpointAt(p);
-  if (endpoint?.regionId) return {endpoint};
-  const edges = this.shownEdges(), reach = REACH / scale;
+  // In groups a line crosses images that it has nothing to do with, so there the image is what was pointed at.
+  if (endpoint?.regionId || endpoint && this.exploration?.sheet) return {endpoint};
+  // A title is there to be pressed, and the lines of a selection run over other groups.
+  if (this.groupAt(p)) return null;
+  const edges = this.lines(), reach = REACH / scale;
   for (let i = edges.length - 1; i >= 0; i--) {
    const edge = edges[i];
    const route = this.routing ? this.routes.get(edge.id) : null;
@@ -247,6 +287,7 @@ export class GraphScene {
 
  /** The images a drag on `imageId` carries: the whole selection when it is part of it. */
  movable(imageId: string): Map<string, Rect> {
+  if (this.exploration?.sheet) return new Map();
   const ids = this.currentImages.has(imageId) ? [...this.currentImages] : [imageId];
   const origins = new Map<string, Rect>();
   for (const id of ids) { const rect = this.positions.get(id); if (rect && !this.exploration?.isAnchor(id)) origins.set(id, copy(rect)); }

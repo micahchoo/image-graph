@@ -62,7 +62,8 @@ const axis=(values:number[])=>{const sorted=[...new Set(values)].sort((a,b)=>a-b
 /** An orthogonal path from `from` to `to` that enters no obstacle, or null when none exists.
  * Obstacles must already exclude the two rectangles the connection joins. */
 export function routeOrthogonal(from:Point,to:Point,obstacles:readonly Rect[],lane=LANE,maxDetour=MAX_DETOUR):Point[]|null{
- if(!obstacles.length)return null;
+ // Two regions, or an image and itself, can meet in one point. A path of one point has no direction for an arrowhead.
+ if(!obstacles.length||from.x===to.x&&from.y===to.y)return null;
  const near=obstacles.slice(0,MAX_OBSTACLES).map(r=>({x:r.x-lane,y:r.y-lane,width:r.width+lane*2,height:r.height+lane*2}));
  const xs=axis([from.x,to.x,...near.flatMap(r=>[r.x,r.x+r.width])]);
  const ys=axis([from.y,to.y,...near.flatMap(r=>[r.y,r.y+r.height])]);

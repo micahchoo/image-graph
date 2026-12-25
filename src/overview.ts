@@ -83,7 +83,7 @@ export class OverviewAtlas {
     });
    }
    this.pages.push(page);
-   page.images.forEach((image,slot)=>{if(!image)return;this.indices.set(image.id,{page,slot});this.paths.set(image.path,image.id);});
+   page.images.forEach((image,slot)=>{if(!image)return;this.indices.set(image.id,{page,slot});if(!image.missing||!this.paths.has(image.path))this.paths.set(image.path,image.id);});
   }
   for(const page of oldPages)if(this.pages[page.index]!==page)page.listeners.clear();
   this.queue=this.queue.filter(page=>this.current(page));

@@ -20,6 +20,8 @@ export interface SavedExploration {
  depth: number;
  filter: string;
  expanded: ImageRef[];
+ /** In groups. Absent is a web, as every block before 0.9.0. */
+ arrange?: 'groups';
  places: SavedPlace[];
  selection: SavedSelection | null;
  /** The part of the layout that was in view. A rectangle and not a camera: the next pane can have another size. */
@@ -48,7 +50,7 @@ const VERSION = 1;
 const FENCE = '```';
 const LANGUAGE = 'image-graph';
 /** Every setting of this version. */
-const KNOWN = /^\s*(exploration|height|start|depth|relation|filter|expand|selected|selected-region|selected-connection|view|place|keep|seen|seen-regions|find|found|found-count)\s*:/;
+const KNOWN = /^\s*(exploration|height|start|depth|relation|filter|arrange|expand|selected|selected-region|selected-connection|view|place|keep|seen|seen-regions|find|found|found-count)\s*:/;
 const HEADER = /^\s*exploration\s*:/;
 
 /** Whether a block is a saved exploration. Any other block of this language is one a person wrote. */
@@ -80,6 +82,7 @@ export function writeBlock(saved: SavedExploration, unread: readonly string[] = 
   ...saved.starts.map(ref => `start: ${writeRef(ref)}`),
   ...(saved.find ? writeFind(saved.find) : saved.relation === null ? [`depth: ${saved.depth}`] : [`relation: ${quote(saved.relation)}`]),
   ...(saved.filter ? [`filter: ${quote(saved.filter)}`] : []),
+  ...(saved.arrange ? [`arrange: ${saved.arrange}`] : []),
   ...saved.expanded.map(ref => `expand: ${writeRef(ref)}`),
   ...(selection?.kind === 'images' ? selection.images.map(ref => `selected: ${writeRef(ref)}`) : selection ? [`selected-${selection.kind === 'edge' ? 'connection' : 'region'}: ${selection.id}`] : []),
   ...(view ? [`view: ${[view.x, view.y, view.width, view.height].map(round).join(' ')}`] : []),
@@ -159,6 +162,7 @@ export function readBlock(source: string): BlockReading {
    else if (key === 'exploration') reading.newer = number(value) > VERSION;
    else if (key === 'depth') { const depth = number(value); if (![1, 2, 3].includes(depth)) throw new Error('From 1 to 3.'); saved.depth = depth; noUse.push(line); }
    else if (key === 'relation' || key === 'filter') { const text = unquote(value); if (!text) throw new Error('No relation.'); saved[key] = text; }
+   else if (key === 'arrange') { if (value !== 'groups' && value !== 'web') throw new Error('Not an arrangement.'); if (value === 'groups') saved.arrange = value; }
    else if (key === 'height') { const height = number(value.replace(/px$/, '')); if (height < 120 || height > 900) throw new Error('From 120 to 900.'); saved.height = Math.round(height); }
    else if (key === 'selected-region' || key === 'selected-connection') { if (!value || /\s/.test(value) || saved.selection) throw new Error('No id, or something else is selected.'); saved.selection = {kind: key === 'selected-region' ? 'region' : 'edge', id: value}; }
    else if (key === 'view') {

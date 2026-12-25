@@ -4,9 +4,10 @@ import {neighborhood, relationNeighborhood, type Neighborhood} from './traversal
 import {fitBox} from './camera';
 import {boundsOf} from './geometry';
 import {imageCaptions} from './presentation';
-import {renderScene} from './render';
+import {renderScene, type SceneView} from './render';
 import {DEFAULT_PALETTE, themePalette} from './presentation';
 import {Exploration} from './exploration';
+import {sheetBounds, type Sheet} from './groups';
 import {isSavedBlock, readBlock} from './saved-exploration';
 import {listNames} from './explorations';
 import {baseName} from './links';
@@ -69,6 +70,7 @@ export interface EmbedHost {
  getSnapshot(): GraphSnapshot;
  subscribe(callback: () => void): () => void;
  thumbnail(image: ImageRecord, ready: () => void, pixels?: number): CanvasImageSource | null;
+ overviewThumbnail(image: ImageRecord, ready: () => void): ReturnType<NonNullable<SceneView['tile']>>;
  reveal(path: string): Promise<void>;
  exploreRelation(relation: string): Promise<void>;
  /** For a block that holds a question. */
@@ -79,8 +81,8 @@ export interface EmbedHost {
 
 /** The camera that shows all of `box` inside `width` by `height`, with room for captions.
  * A block is a glance, so it zooms less far in than the workspace and further out. */
-export function fitCamera(box: Rect, width: number, height: number, pad = 28) {
- return fitBox(box, {width, height}, {padX: pad * 2, padY: pad * 2 + CAPTION_BAND, bottomInset: CAPTION_BAND, minScale: .02, maxScale: 1.2});
+export function fitCamera(box: Rect, width: number, height: number, pad = 28, minScale = .02) {
+ return fitBox(box, {width, height}, {padX: pad * 2, padY: pad * 2 + CAPTION_BAND, bottomInset: CAPTION_BAND, minScale, maxScale: 1.2});
 }
 
 /**
@@ -108,7 +110,7 @@ export function renderEmbed(container: HTMLElement, source: string, host: EmbedH
    const snapshot = host.getSnapshot(), ex = Exploration.fromSaved(snapshot, saved.saved, null);
    if (!ex) { container.createEl('p', {cls: 'image-graph-embed-problem', text: saved.saved.relation !== null ? `No connection is labelled “${saved.saved.relation}” now.` : `Nothing this exploration starts from is in the image graph${saved.saved.starts.length ? `: ${listNames(saved.saved.starts.map(ref => baseName(ref.path)))}` : ''}.`}); return; }
    const height = saved.saved.height ?? DEFAULT_HEIGHT, n = ex.graph.ids.length;
-   still(ex.graph, ex.positions, snapshot, height);
+   still(ex.graph, ex.positions, snapshot, height, ex.sheet);
    foot(`${ex.relation === null ? listNames(ex.roots.map(id => baseName(snapshot.images.find(item => item.id === id)?.path ?? id))) : ex.renamedRelation ? `Connections that were labelled “${ex.relation}”` : `Every “${ex.relation}” connection`} · ${n} image${n === 1 ? '' : 's'}${ex.countsHops ? `, ${ex.depth} hop${ex.depth === 1 ? '' : 's'}` : ''}${ex.filter ? `, “${ex.filter}” picked out in the workspace` : ''}`, () => host.openSaved(source));
    return;
   }
@@ -137,7 +139,7 @@ export function renderEmbed(container: HTMLElement, source: string, host: EmbedH
   if (cells.length) still({edges: []}, new Map(cells.map(({id, width, height: tall}) => [id, {...places.get(id)!, width, height: tall}])), snapshot, height);
   foot(`${describe(question)} · ${images(ids.length)}${ids.length > cells.length ? `, the first ${cells.length} here` : ''}${unread ? `. ${unread === 1 ? 'A line' : `${unread} lines`} of this block cannot be used, so this can be too many` : ''}`, () => host.openSaved(source));
  };
- const still = (graph: Pick<Neighborhood, 'edges'>, positions: Map<string, Rect>, snapshot: GraphSnapshot, height: number) => {
+ const still = (graph: Pick<Neighborhood, 'edges'>, positions: Map<string, Rect>, snapshot: GraphSnapshot, height: number, sheet: Sheet | null = null) => {
   const mine = generation, width = Math.max(200, container.clientWidth || 640), ratio = win?.devicePixelRatio ?? 1;
   const canvas = container.createEl('canvas', {cls: 'image-graph-embed-canvas'});
   canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
@@ -146,15 +148,16 @@ export function renderEmbed(container: HTMLElement, source: string, host: EmbedH
   const shown = snapshot.images.filter(item => positions.has(item.id));
   if (ctx && shown.length) {
    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-   const box = boundsOf(positions.values())!;
-   const camera = fitCamera(box, width, height);
+   const box = (sheet && sheetBounds(sheet)) ?? boundsOf(positions.values())!;
+   const camera = fitCamera(box, width, height, 28, sheet ? .002 : undefined);
    renderScene(ctx, {
-    images: shown, positions, edges: graph.edges,
+    images: shown, positions, edges: graph.edges, sheet,
     regions: snapshot.regions.filter(region => positions.has(region.imageId)),
     captions: imageCaptions(shown, snapshot.regions, snapshot.edges),
    }, {
     camera, width, height: height,
     palette: win ? themePalette(win.getComputedStyle(container)) : DEFAULT_PALETTE,
+    ...(sheet ? {tile: (item: ImageRecord) => host.overviewThumbnail(item, () => { if (!disposed && mine === generation) schedule(); })} : {}),
     // A thumbnail that is not decoded yet asks for one redraw, coalesced.
     thumbnail: item => host.thumbnail(item, () => { if (!disposed && mine === generation) schedule(); }, Math.max(64, Math.round(Math.max(item.width, item.height) * camera.scale * ratio))),
    });

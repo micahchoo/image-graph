@@ -13,12 +13,12 @@ import {keyOf, plain} from './words';
  */
 
 /** What one image says for the property. `key` is its name as that note writes it. */
-export type Held = {state: 'has'; key: string; value: PropertyValue} | {state: 'bare'; key?: string; value?: PropertyValue; /** There is no note yet. */ noNote?: true} | {state: 'unread'} | {state: 'cannot'};
+export type Held = {state: 'has'; key: string; value: PropertyValue} | {state: 'bare'; key?: string; value?: PropertyValue; /** There is no note yet. */ noNote?: true} | {state: 'unread'} | {state: 'cannot'; why?: string};
 
 export function heldIn(note: NoteFront, name: string): Held {
  if (note.state === 'none') return {state: 'bare', noNote: true};
  if (note.state === 'unread') return {state: 'unread'};
- if (note.state !== 'read') return {state: 'cannot'};
+ if (note.state !== 'read') return {state: 'cannot', ...(note.why ? {why: note.why} : {})};
  const key = nameIn(note.front, name); if (key === undefined) return {state: 'bare'};
  const value = note.front[key] as PropertyValue;
  return isEmpty(value) ? {state: 'bare', key, value} : {state: 'has', key, value};
@@ -74,15 +74,15 @@ export function usualKind(name: string, known: Known | undefined): Kind | null {
 }
 
 /** What the images in hand say together. `text` is null when they do not say the same. */
-export interface Common {text: string | null; /** The values, the most frequent first. */ says: Array<[string, number]>; bare: number; unread: number; cannot: number}
+export interface Common {text: string | null; /** The values, the most frequent first. */ says: Array<[string, number]>; bare: number; unread: number; cannot: number; /** What is known of the first note that cannot be written. */ why?: string}
 export function commonOf(helds: readonly Held[]): Common {
- const says = new Map<string, number>(), same = new Set<string>(); let bare = 0, unread = 0, cannot = 0;
+ const says = new Map<string, number>(), same = new Set<string>(); let bare = 0, unread = 0, cannot = 0, why: string | undefined;
  for (const held of helds) {
   if (held.state === 'has') { const text = textOf(held.value); says.set(text, (says.get(text) ?? 0) + 1); same.add(canonical(held.value)); }
-  else if (held.state === 'bare') bare++; else if (held.state === 'unread') unread++; else cannot++;
+  else if (held.state === 'bare') bare++; else if (held.state === 'unread') unread++; else { cannot++; why ??= held.why; }
  }
  const [first] = says.keys();
- return {text: !says.size ? '' : same.size === 1 && !bare ? first : null, says: [...says].sort((a, b) => b[1] - a[1]), bare, unread, cannot};
+ return {text: !says.size ? '' : same.size === 1 && !bare ? first : null, says: [...says].sort((a, b) => b[1] - a[1]), bare, unread, cannot, ...(why ? {why} : {})};
 }
 
 export interface Plan {
@@ -175,7 +175,7 @@ export function sentenceOf(plan: Plan, common: Common, count: number, name: stri
  else if (common.says.length && !one) said.push(`All ${common.says[0][1].toLocaleString()} say the same.`);
  else if (common.says.length) said.push(plan.cannot && typed !== null ? '' : `This is its “${name}” now.`);
  if (common.unread) said.push(`${one ? `Obsidian has not read this note yet.${typed ? ' The value waits for that.' : ''}` : `Obsidian has not read ${notes(common.unread)} yet.${typed ? ` There the value waits for that.` : ''}`}`);
- if (common.cannot) said.push(one ? 'The note cannot be read or found, so nothing can be written here.' : `${notes(common.cannot)} cannot be read or found, and ${common.cannot === 1 ? 'is' : 'are'} not changed.`);
+ if (common.cannot) said.push(one ? common.why ?? 'The note cannot be read or found, so nothing can be written here.' : `${notes(common.cannot)} cannot be read or found, and ${common.cannot === 1 ? 'is' : 'are'} not changed.${common.why ? ` ${common.why}` : ''}`);
  const parts = plan.cannot - common.cannot; if (parts > 0) said.push(one ? 'This value has more than one line or has parts. Change it in the note.' : `${parts.toLocaleString()} ${parts === 1 ? 'value has' : 'values have'} more than one line or ${parts === 1 ? 'has' : 'have'} parts, and ${parts === 1 ? 'is' : 'are'} not changed.`);
  return said.filter(Boolean).join(' ');
 }

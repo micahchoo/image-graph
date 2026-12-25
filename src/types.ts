@@ -56,7 +56,8 @@ export interface GraphEdits {
  saveEdge(edge:EdgeRecord):Promise<void>;
  deleteEdge(id:string):Promise<void>;
  readMetadata(imageId:string):Promise<Properties>;
- saveMetadata(imageId:string,properties:Properties):Promise<void>;
+ /** `shown`: what the person began with. What changed in the note since then stays. */
+ saveMetadata(imageId:string,properties:Properties,shown?:Properties):Promise<void>;
  /** With an id, that step or none: a menu can have been open while the graph changed. */
  undo(id?:number):Promise<void>;
  redo(id?:number):Promise<void>;
@@ -70,7 +71,7 @@ export interface PropertyPlan {add: string[]; has: number; noNote: number;
  cannot: number}
 export interface PropertyAdded {added: number; had: number; /** Images whose notes could not take it, by name. */ cannot: string[]; /** Images it did not come to, because it was told to stop. */ stopped?: number}
 /** `none` is an image without a note, `lost` one whose file is not in the vault. */
-export type NoteFront = {state:'read'; front:Readonly<Record<string,unknown>>} | {state:'none'|'unread'|'broken'|'gone'|'lost'};
+export type NoteFront = {state:'read'; front:Readonly<Record<string,unknown>>} | {state:'none'|'unread'|'broken'|'gone'|'lost'; /** Why nothing is written, when there is more to say. */ why?:string};
 /** One property of one image: what the person saw there, and what it is to be. Absent is a note without it. `key` is the name as that note writes it. */
 export interface PropertyChange {id:string; key:string; before?:PropertyValue; after?:PropertyValue}
 /** What came of changes, by the ids of the images. */

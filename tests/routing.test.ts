@@ -85,4 +85,8 @@ describe('orthogonal routing', () => {
   for(let i=0;i<30;i++)routeOrthogonal({x:0,y:i*7},{x:1300,y:900},obstacles);
   expect((performance.now()-started)/30).toBeLessThan(6);
  });
+ it('has two ends also when a connection begins and ends at one point', () => {
+  const path = routeOrthogonal({x: 0, y: 0}, {x: 0, y: 0}, [box(40, 40)]);
+  expect(path === null || path.length >= 2).toBe(true);
+ });
 });

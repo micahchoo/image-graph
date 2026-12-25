@@ -1,11 +1,17 @@
 import type {Camera, EdgeRecord, GraphSnapshot, Point, Rect, RegionRecord} from './types';
+import {idsByPath} from './catalog';
 import {forceLayout} from './force-layout';
+import {sheetOf, type Sheet} from './groups';
 import {joinedBy, neighborhoodFrom, relationNeighborhood, tracePath, type Neighborhood, type PathStep} from './traversal';
 import {fingerprint, markOf, type ImageRef, type SavedExploration, type SavedPlace} from './saved-exploration';
 import {NOTHING, imageSelection, type Selection} from './selection';
 
 /** Above this a neighbourhood is a wall rather than an answer, and the status line says so. */
 export const EXPLORE_LIMIT = 150;
+/** An exploration that starts with more images than this opens in groups: in a web of them no image is 40 pixels wide on a desktop. */
+export const GROUPS_FROM = 40;
+/** `web` places the images by their lines, and a person can arrange them. `groups` puts them in rows by what the lines say, with no limit. */
+export type Arrange = 'web' | 'groups';
 
 /** Records that a saved exploration did not show, records that say something else now, and records that are not there. */
 export interface Difference {added: number; changed: number; removed: number}
@@ -48,7 +54,13 @@ export class Exploration {
  readonly pinned = new Set<string>();
  depth = 1;
  graph: Neighborhood;
- positions = new Map<string, Rect>();
+ arrange: Arrange = 'web';
+ /** The groups on screen, or null in a web. */
+ sheet: Sheet | null = null;
+ /** The places in the web. They stay while the groups are on screen. */
+ private web = new Map<string, Rect>();
+ /** What is on screen. The canvas writes into it in a web, and never in groups. */
+ get positions(): Map<string, Rect> { return this.sheet?.positions ?? this.web; }
  /** True while the question has changed since the layout last answered it. */
  private reask = false;
  /** What a saved exploration says about images the graph does not know now. They can be on their way, so nothing of it is dropped. */
@@ -72,8 +84,6 @@ export class Exploration {
  renamedRelation = false;
  /** How often a person dropped images that are gone, so that it counts as a change to save. */
  private forgotten = 0;
- /** How many starting images the limit left out. */
- leftOut = 0;
 
  /** `savedCamera` is where the whole vault was looked at, or null when nobody has looked at it yet. */
  private constructor(roots: readonly string[], relation: string | null, graph: Neighborhood, readonly savedCamera: Camera | null) {
@@ -83,15 +93,14 @@ export class Exploration {
  /**
   * One picture, the two a connection joins, or every picture of a selection. Unknown ids are
   * dropped; none left is no exploration at all, because a view of nothing is not a view. More
-  * starting images than the cap is a capped neighbourhood of the first `EXPLORE_LIMIT`.
+  * than `GROUPS_FROM` images open in groups, which have no cap, unless `chosen` is the web.
   */
- static fromImages(snapshot: GraphSnapshot, imageIds: readonly string[], savedCamera: Camera | null): Exploration | null {
+ static fromImages(snapshot: GraphSnapshot, imageIds: readonly string[], savedCamera: Camera | null, chosen: Arrange = 'groups'): Exploration | null {
   const known = new Set(snapshot.images.map(image => image.id));
   const asked = [...new Set(imageIds.filter(id => known.has(id)))];
   if (!asked.length) return null;
-  const graph = neighborhoodFrom(snapshot, asked, 1, new Set(), EXPLORE_LIMIT);
-  const next = new Exploration(asked.filter(id => graph.distances.has(id)), null, graph, savedCamera);
-  next.leftOut = asked.length - next.roots.length;
+  const next = new Exploration(asked, null, neighborhoodFrom(snapshot, asked, 1, new Set()), savedCamera);
+  if (chosen === 'groups' && next.graph.ids.length > GROUPS_FROM) next.arrange = 'groups';
   return next;
  }
 
@@ -100,11 +109,11 @@ export class Exploration {
   * a shape the whole vault has, not a view from one picture. Null when it joins nothing, so
   * the caller can say so and leave the current view standing.
   */
- static fromRelation(snapshot: GraphSnapshot, relation: string, savedCamera: Camera | null): Exploration | null {
+ static fromRelation(snapshot: GraphSnapshot, relation: string, savedCamera: Camera | null, chosen: Arrange = 'groups'): Exploration | null {
   if (!relation) return null;
-  const graph = relationNeighborhood(snapshot, relation, EXPLORE_LIMIT);
-  if (!graph.ids.length) return null;
-  return new Exploration([], relation, graph, savedCamera);
+  const next = new Exploration([], relation, relationNeighborhood(snapshot, relation), savedCamera);
+  if (chosen === 'groups' && next.graph.ids.length > GROUPS_FROM) next.arrange = 'groups';
+  return next.graph.ids.length ? next : null;
  }
 
  /**
@@ -114,7 +123,7 @@ export class Exploration {
  static fromSaved(snapshot: GraphSnapshot, saved: SavedExploration, savedCamera: Camera | null): Exploration | null {
   const empty: Neighborhood = {ids: [], edges: [], distances: new Map(), parents: new Map(), capped: false, beyond: 0};
   const next = new Exploration([], saved.relation, empty, savedCamera);
-  next.origin = saved; next.depth = saved.depth; next.filter = saved.filter;
+  next.origin = saved; next.depth = saved.depth; next.filter = saved.filter; next.arrange = saved.arrange ?? 'web';
   next.waiting = {starts: saved.relation === null ? saved.starts : [], expanded: saved.expanded, places: saved.places};
   next.rebuild(snapshot);
   return next.graph.ids.length ? next : null;
@@ -129,14 +138,14 @@ export class Exploration {
   const paths = new Map(snapshot.images.map(image => [image.id, image.path])), missing = new Set(snapshot.images.filter(image => image.missing).map(image => image.id));
   const ref = (id: string): ImageRef => ({id, path: paths.get(id) ?? this.names.get(id) ?? id});
   const worth = (id: string) => !missing.has(id) || this.stood.has(id) || this.pinned.has(id);
-  const places: SavedPlace[] = this.graph.ids.flatMap(id => { const at = this.positions.get(id); return at && worth(id) ? [{...ref(id), x: at.x, y: at.y, pinned: this.pinned.has(id), ...(missing.has(id) ? {kept: true as const} : {})}] : []; });
-  for (const [id, at] of this.resting) if (!this.positions.has(id) && worth(id)) places.push({...ref(id), x: at.x, y: at.y, pinned: this.pinned.has(id), kept: true});
+  const places: SavedPlace[] = this.graph.ids.flatMap(id => { const at = this.web.get(id); return at && worth(id) ? [{...ref(id), x: at.x, y: at.y, pinned: this.pinned.has(id), ...(missing.has(id) ? {kept: true as const} : {})}] : []; });
+  for (const [id, at] of this.resting) if (!this.web.has(id) && worth(id)) places.push({...ref(id), x: at.x, y: at.y, pinned: this.pinned.has(id), kept: true});
   const marks = (now: string[], before: readonly string[] | null | undefined): string[] => { const known = new Set(now.map(idOf)); return whole || !before ? now : [...now, ...before.filter(mark => !known.has(idOf(mark)))]; };
   return {
-   starts: [...this.roots.map(ref), ...this.waiting.starts], relation: this.relation, depth: this.depth, filter: this.filter,
+   starts: [...this.roots.map(ref), ...this.waiting.starts], relation: this.relation, depth: this.depth, filter: this.filter, ...(this.arrange === 'groups' ? {arrange: 'groups' as const} : {}),
    expanded: [...[...this.expanded].map(ref), ...this.waiting.expanded], places: [...places, ...this.waiting.places.map(place => ({...place, kept: true as const}))],
    selection: selection.kind === 'images' ? {kind: 'images', images: [...selection.ids].map(ref)} : selection.kind === 'region' ? {kind: 'region', id: selection.regionId} : selection.kind === 'edge' ? {kind: 'edge', id: selection.id} : null,
-   view, seen: marks(this.graph.edges.map(edgeMark), this.origin?.seen), regions: marks(snapshot.regions.filter(region => this.positions.has(region.imageId)).map(regionMark), this.origin?.regions), ...(this.origin?.height === undefined ? {} : {height: this.origin.height}),
+   view, seen: marks(marksOf(this.graph.edges, edgeMark), this.origin?.seen), regions: marks(marksOf(snapshot.regions.filter(region => this.positions.has(region.imageId)), regionMark), this.origin?.regions), ...(this.origin?.height === undefined ? {} : {height: this.origin.height}),
   };
  }
 
@@ -150,14 +159,14 @@ export class Exploration {
 
  /** What a person arranged, as text to compare. Where they looked, what they selected and what the graph added are not in it. */
  arrangement(): string {
-  const at = (id: string) => { const place = this.positions.get(id) ?? this.resting.get(id); return place ? `${id} ${Math.round(place.x * 100)} ${Math.round(place.y * 100)}` : id; };
-  return JSON.stringify([this.depth, this.filter, [...this.expanded].sort(), [...this.pinned].map(at).sort(), this.forgotten]);
+  const at = (id: string) => { const place = this.web.get(id) ?? this.resting.get(id); return place ? `${id} ${Math.round(place.x * 100)} ${Math.round(place.y * 100)}` : id; };
+  return JSON.stringify([...(this.arrange === 'groups' ? ['groups'] : []), this.depth, this.filter, [...this.expanded].sort(), [...this.pinned].map(at).sort(), this.forgotten]);
  }
 
  /** The images it still names whose files are not in the vault, as far as it can do without them. */
  gone(snapshot: GraphSnapshot): ImageRef[] {
   const there = new Set(snapshot.images.filter(image => !image.missing).map(image => image.id)), held = this.roots.some(id => there.has(id)) ? [] : this.roots;
-  const shown = [...this.resting.keys(), ...this.positions.keys()].filter(id => this.stood.has(id));
+  const shown = [...this.resting.keys(), ...this.web.keys()].filter(id => this.stood.has(id));
   const ids = new Set([...this.roots, ...this.expanded, ...this.pinned, ...shown].filter(id => !there.has(id) && !held.includes(id)));
   const refs = [...[...ids].map(id => ({id, path: this.names.get(id) ?? id})), ...this.waiting.starts, ...this.waiting.expanded, ...this.waiting.places];
   return [...new Map(refs.map(ref => [ref.id ?? ref.path, ref])).values()];
@@ -167,7 +176,7 @@ export class Exploration {
   const ids = this.gone(snapshot).map(ref => ref.id ?? '');
   if (!ids.length) return;
   this.waiting = {starts: [], expanded: [], places: []}; this.forgotten++;
-  for (const id of ids) { this.stood.delete(id); this.expanded.delete(id); this.pinned.delete(id); this.resting.delete(id); this.positions.delete(id); const at = this.roots.indexOf(id); if (at >= 0) this.roots.splice(at, 1); }
+  for (const id of ids) { this.stood.delete(id); this.expanded.delete(id); this.pinned.delete(id); this.resting.delete(id); this.web.delete(id); const at = this.roots.indexOf(id); if (at >= 0) this.roots.splice(at, 1); }
   this.rebuild(snapshot);
  }
 
@@ -188,7 +197,8 @@ export class Exploration {
    else if (!this.positions.has(id) && !('kept' in ref) && !apart.includes(id)) apart.push(id);
   }
   return {
-   images: complete && saved.places.length ? this.graph.ids.filter(id => !known.has(id) && !missing.has(id)) : [],
+   // In groups a block names only the images that also have a place in the web.
+   images: complete && saved.places.length && saved.arrange !== 'groups' ? this.graph.ids.filter(id => !known.has(id) && !missing.has(id)) : [],
    connections: difference(saved.seen, this.graph.edges.map(edgeMark), snapshot.edges.map(edgeMark)),
    regions: difference(saved.regions, snapshot.regions.filter(region => this.positions.has(region.imageId)).map(regionMark), snapshot.regions.map(regionMark)),
    apart, away: [...away.values()],
@@ -204,7 +214,7 @@ export class Exploration {
   this.waiting = {
    starts: left(starts, id => { if (!this.roots.includes(id)) this.roots.push(id); }),
    expanded: left(expanded, id => this.expanded.add(id)),
-   places: left(places, (id, place) => { this.stood.add(id); if (place.kept) this.resting.set(id, {x: place.x, y: place.y}); else if (!this.positions.has(id)) this.positions.set(id, {x: place.x, y: place.y, width: 1, height: 1}); if (place.pinned) this.pinned.add(id); }),
+   places: left(places, (id, place) => { this.stood.add(id); if (place.kept) this.resting.set(id, {x: place.x, y: place.y}); else if (!this.web.has(id)) this.web.set(id, {x: place.x, y: place.y, width: 1, height: 1}); if (place.pinned) this.pinned.add(id); }),
   };
  }
 
@@ -230,6 +240,9 @@ export class Exploration {
   this.expanded.add(imageId);
   this.reask = true;
  }
+
+ /** Another arrangement of the same images. The web keeps its places meanwhile. Rebuild after it. */
+ setArrange(arrange: Arrange): void { this.arrange = arrange; }
 
  /** A starting picture: ringed on the canvas, and never the far end of a path. */
  isRoot(imageId: string): boolean { return this.roots.includes(imageId); }
@@ -272,22 +285,28 @@ export class Exploration {
   this.welcome(snapshot);
   for (const image of snapshot.images) { this.names.set(image.id, image.path); if (!image.missing) this.stood.add(image.id); }
   // At the limit, what a person placed stays. The rest of what is on screen stays too, unless they asked another question.
-  const prefer = [...this.pinned, ...(this.reask ? [] : this.positions.keys())];
+  const prefer = [...this.pinned, ...(this.reask ? [] : this.web.keys())], limit = this.arrange === 'groups' ? Number.POSITIVE_INFINITY : EXPLORE_LIMIT;
   this.graph = this.relation !== null
-   ? this.related(snapshot, this.relation, prefer)
-   : neighborhoodFrom(snapshot, this.roots, this.depth, this.expanded, EXPLORE_LIMIT, prefer);
-  for (const [id, {x, y}] of this.positions) this.resting.set(id, {x, y});
-  for (const id of this.graph.ids) { const rest = this.resting.get(id); if (rest && !this.positions.has(id)) this.positions.set(id, {...rest, width: 1, height: 1}); }
-  const held = this.reask ? new Set(this.pinned) : new Set([...this.pinned, ...this.positions.keys()]);
-  this.positions = forceLayout(snapshot.images, this.graph, this.anchor, held, this.positions);
+   ? this.related(snapshot, this.relation, limit, prefer)
+   : neighborhoodFrom(snapshot, this.roots, this.depth, this.expanded, limit, prefer);
+  for (const [id, {x, y}] of this.web) this.resting.set(id, {x, y});
+  if (this.arrange === 'groups') {
+   // The web is laid out when somebody looks at it. A question that changed meanwhile is still changed then.
+   const here = new Set(this.graph.ids); for (const id of [...this.web.keys()]) if (!here.has(id)) this.web.delete(id);
+   this.sheet = sheetOf(snapshot.images, this.graph, this.anchor, this.renamedRelation ? '' : this.relation); return;
+  }
+  this.sheet = null;
+  for (const id of this.graph.ids) { const rest = this.resting.get(id); if (rest && !this.web.has(id)) this.web.set(id, {...rest, width: 1, height: 1}); }
+  const held = this.reask ? new Set(this.pinned) : new Set([...this.pinned, ...this.web.keys()]);
+  this.web = forceLayout(snapshot.images, this.graph, this.anchor, held, this.web);
   this.reask = false;
  }
 
  /** The relation, or the connections that had it at the save when it has another name everywhere now. */
- private related(snapshot: GraphSnapshot, relation: string, prefer: string[]): Neighborhood {
-  const graph = relationNeighborhood(snapshot, relation, EXPLORE_LIMIT, prefer), had = new Set(this.origin?.seen?.map(idOf));
+ private related(snapshot: GraphSnapshot, relation: string, limit: number, prefer: string[]): Neighborhood {
+  const graph = relationNeighborhood(snapshot, relation, limit, prefer), had = new Set(this.origin?.seen?.map(idOf));
   this.renamedRelation = !graph.ids.length && snapshot.edges.some(edge => had.has(fingerprint(edge.id)));
-  return this.renamedRelation ? joinedBy(snapshot, edge => had.has(fingerprint(edge.id)), EXPLORE_LIMIT, prefer) : graph;
+  return this.renamedRelation ? joinedBy(snapshot, edge => had.has(fingerprint(edge.id)), limit, prefer) : graph;
  }
 }
 
@@ -295,6 +314,9 @@ export class Exploration {
 const idOf = (mark: string): string => mark.slice(0, 8);
 const edgeMark = ({id, source, target, direction, properties}: EdgeRecord): string => markOf(id, {source, target, direction, properties});
 const regionMark = ({id, imageId, label, shape, properties}: RegionRecord): string => markOf(id, {imageId, label, shape, properties});
+/** Above this many, a mark says only which record it is. The note stays readable, and new and missing ones can still be counted. */
+const FULL_MARKS = 1000;
+const marksOf = <T extends {id: string}>(records: readonly T[], mark: (record: T) => string): string[] => records.map(record => records.length > FULL_MARKS ? fingerprint(record.id) : mark(record));
 /** `shown` is what is on screen, `all` the whole graph: a record that is only out of sight is not gone. */
 function difference(before: readonly string[] | null, shown: readonly string[], all: readonly string[]): Difference {
  if (!before) return {added: 0, changed: 0, removed: 0};
@@ -308,6 +330,6 @@ function difference(before: readonly string[] | null, shown: readonly string[], 
 
 /** The image a reference names: by its id, or by its path when no image has the id. */
 function finder(snapshot: GraphSnapshot): (ref: ImageRef) => string | undefined {
- const ids = new Set(snapshot.images.map(image => image.id)), byPath = new Map(snapshot.images.map(image => [image.path, image.id]));
+ const ids = new Set(snapshot.images.map(image => image.id)), byPath = idsByPath(snapshot.images);
  return ref => ref.id !== undefined && ids.has(ref.id) ? ref.id : byPath.get(ref.path);
 }

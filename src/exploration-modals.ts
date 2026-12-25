@@ -3,6 +3,7 @@ import type {App, FuzzyMatch} from 'obsidian';
 import type {ExplorationItem} from './explorations';
 import type {Kept} from './exploration-session';
 import {describeWhen} from './history';
+import type {Group} from './groups';
 
 /** Saved explorations by name, or by the images they start from, the last saved first. */
 export class ExplorationPicker extends FuzzySuggestModal<ExplorationItem> {
@@ -25,6 +26,14 @@ export class LeftPicker extends FuzzySuggestModal<{name: string; about: string; 
  getItemText(item: {name: string; about: string}): string { return `${item.name} — ${item.about}`; }
  renderSuggestion({item}: FuzzyMatch<{name: string; about: string}>, el: HTMLElement): void { el.createDiv({cls: 'image-graph-picker-name', text: item.name}); el.createDiv({cls: 'image-graph-picker-sub', text: item.about}); }
  onChooseItem(item: {kept: Kept}): void { this.chosen(item.kept); }
+}
+
+/** The groups on screen by their titles: the way to one of them without a pointer, and for a title that is too small to read. */
+export class GroupPicker extends FuzzySuggestModal<{title: string; group: Group}> {
+ constructor(app: App, private readonly items: Array<{title: string; group: Group}>, private readonly chosen: (group: Group) => void) { super(app); this.setPlaceholder('Select the images of a group'); this.modalEl.addClass('image-graph-picker'); /* Every group: this list is the way to the ones without a title. */ this.limit = Math.max(1, items.length); }
+ getItems() { return this.items; }
+ getItemText(item: {title: string}): string { return item.title; }
+ onChooseItem(item: {group: Group}): void { this.chosen(item.group); }
 }
 
 /** One question: what is it called. A name that cannot be used is explained here, and nothing is closed or lost. */

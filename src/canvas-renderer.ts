@@ -9,6 +9,8 @@ import {type Draft, type Mode, regionFromDrag} from './gestures';
 import {connectionStyle, shortenLabel, type Palette} from './presentation';
 import {midpointOf} from './routing';
 import {type GraphScene} from './scene';
+import {drawGroups} from './group-titles';
+import {ROW_GAP} from './groups';
 import {ROUTE_LIMIT} from './routing';
 import {detailSize} from './thumbnails';
 import {detached} from './dom';
@@ -83,6 +85,8 @@ export class CanvasRenderer {
   const {camera, width: w, height: h, ratio, palette} = state, s = camera.scale;
   const positions = scene.positions;
   ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  // A canvas takes these from the page. In a page from right to left every text would end where it has to begin.
+  ctx.textAlign = 'left'; ctx.direction = 'ltr';
   ctx.fillStyle = palette.bg; ctx.fillRect(0, 0, w, h);
 
   const shown = scene.spatial().query(viewportRect(camera, w, h));
@@ -117,7 +121,7 @@ export class CanvasRenderer {
   if (state.mode === 'move' && !scene.exploration && 40 * s >= 12) this.grid(ctx, state);
 
   const hovered = state.hovered;
-  const drawn = scene.shownEdges().filter(edge => {
+  const drawn = scene.lines().filter(edge => {
    const source = positions.get(edge.source.imageId), target = positions.get(edge.target.imageId);
    return source && target && spansViewport(source, target, camera, w, h, EDGE_MARGIN);
   });
@@ -133,7 +137,9 @@ export class CanvasRenderer {
    if (edge.target.regionId) activeRegions.add(edge.target.regionId);
   }
 
-  const captionBoxes: Rect[] = [];
+  const titles = drawGroups(ctx, scene.groups, scene.strip, id => scene.caption(id), camera, palette, viewportRect(camera, w, h));
+  // No name and no label goes over a title.
+  const captionBoxes: Rect[] = titles;
   // A group reads as a group: each member keeps a thinner ring and one band holds them all.
   const many = scene.selectedImages.size > 1;
   const ring = (r: Rect, style: string, width: number) => { ctx.strokeStyle = style; ctx.lineWidth = width / s; ctx.strokeRect(r.x, r.y, r.width, r.height); };
@@ -183,7 +189,8 @@ export class CanvasRenderer {
   // none is buried under a later line.
   const labels: LabelJob[] = [];
   // Routing wants a settled layout: during an image drag every rectangle moves each frame.
-  const routing = s > DETAIL_SCALE && drawn.length <= ROUTE_LIMIT && state.dragKind !== 'image';
+  // Between rows of images there is no room for a line to go around them.
+  const routing = s > DETAIL_SCALE && drawn.length <= ROUTE_LIMIT && state.dragKind !== 'image' && !scene.groups.length;
   scene.setRouting(routing);
   for (const edge of drawn) {
    const {source: a, target: b} = edgeEndpoints(edge, positions, scene.regions), style = styles.get(edge.id)!;
@@ -230,10 +237,12 @@ export class CanvasRenderer {
   const label = scene.caption(id) + (scene.exploration?.pinned.has(id) ? ' · pinned' : '');
   const text = shortenLabel(label, r.width, value => ctx.measureText(value).width);
   const box = {x: r.x, y: r.y + r.height + 3 / s, width: r.width, height: 19 / s};
+  // In groups a name has the room between two rows, and the title over the first image says which one was the start.
+  if (scene.groups.length && box.height > ROW_GAP) return;
   if (!scene.spatial().query(box).length && !taken.some(other => overlaps(box, other))) {
    ctx.fillText(text, r.x, box.y + 13 / s); taken.push(box);
   }
-  if (scene.exploration?.isRoot(id)) {
+  if (scene.exploration?.isRoot(id) && !scene.groups.length) {
    const badge = 'Starting image', width = ctx.measureText(badge).width + 12 / s;
    const at = {x: r.x, y: r.y - 25 / s, width, height: 20 / s};
    taken.push(at);

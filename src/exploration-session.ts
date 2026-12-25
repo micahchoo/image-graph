@@ -90,8 +90,7 @@ export function newsText(news: News, since: string, nameOf: (id: string) => stri
  if (!whole) parts.push('Some data files are damaged, so a part of it can be missing.');
  return parts.join(' ');
 }
-/** What the limit leaves out, or nothing. `starts` is how many of the images a person started from. */
-export function limitText(beyond: number, starts = 0): string {
- if (starts) return `Only ${EXPLORE_LIMIT} images can be shown at once, so ${starts.toLocaleString()} of the images you started from ${starts === 1 ? 'is' : 'are'} not in it.`;
- return beyond ? `Only ${EXPLORE_LIMIT} images can be shown at once, so ${count(beyond, 'connected image')} ${beyond === 1 ? 'is' : 'are'} not in it.` : '';
+/** What the limit of a web leaves out, or nothing. */
+export function limitText(beyond: number): string {
+ return beyond ? `A web shows ${EXPLORE_LIMIT} images at most, so ${count(beyond, 'image')} ${beyond === 1 ? 'is' : 'are'} not in it. Groups shows them all.` : '';
 }

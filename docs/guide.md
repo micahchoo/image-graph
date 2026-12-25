@@ -108,7 +108,7 @@ While Obsidian is still reading changed notes, for example after a start, the pa
 The found images stay bright in the graph and the others become faint.
 
 - **Select** makes them the selection. You can then move, connect, explore or export them.
-- **Explore** opens them as an exploration, with at most 150 images.
+- **Explore** opens them as an exploration.
 - **Save…** keeps the question as a note in `_Image Graph/Explorations`.
 - The ⋯ menu adds a property to all of them, or saves them as an editable Canvas.
 
@@ -209,6 +209,31 @@ To see every connection with the same label, use the arrow beside **Explore**, o
 A relation has no starting image and no hop count.
 Choose a different relation from the list at the bottom of the workspace, or select **Vault** to leave.
 
+### Groups and web
+
+An exploration that starts with more than 40 images opens in **Groups**. A smaller one opens as a **Web** of images and lines. The two buttons at the top left, or `A`, change between them.
+
+The graph remembers which one you selected last, on this device and for this vault. After you select **Web**, each new exploration opens as a web, also with more than 40 images. After you select **Groups**, explorations of more than 40 images open in Groups again.
+A saved exploration opens as you saved it.
+
+In Groups the images stand in rows inside frames:
+
+| What you explore | What one frame holds |
+| --- | --- |
+| A relation, or several images | The images that a chain of connections joins. No connection that is shown leads from one frame to another |
+| One image | The images with the same labels on the connections that lead back to it, one step after the other |
+
+The largest frame comes first. Pairs share one frame, and so do images that are connected with none of the others.
+In a frame of the first kind, the image that is connected with the most others comes first, and then those others. The title names it and says how many they are. When two images are equal in this, the title names neither.
+
+- Select an image. What is connected with it stays bright, and the text at the bottom says how many images that is and by which labels. An image with two labels counts in both. Up to 40 connections are drawn as lines. With a relation chosen at the bottom, only the images that it connects stay bright, and the text says how many.
+- Select the title of a frame to select its images. Hold Shift to add them, or to take them out when they are all selected. Everything that works on a selection works on them.
+- Right-click a title, or press it long, for the actions on all of its images.
+- Select **Go to a group…** in the context menu to choose a frame from a list. The list also has the frames whose title is too small to show.
+
+You cannot move or pin images in Groups, because their place is what the connections say. When a connection changes, the groups are sorted again.
+The web keeps your arrangement while you look at Groups.
+
 ## Save an exploration
 
 Press `S` while you explore, or select **Save exploration** at the top left, and type a name.
@@ -232,7 +257,8 @@ So an exploration always shows the graph as it is now:
 
 If none of the images it starts from is in the graph, it does not open, and the message names them. The note does not change.
 An exploration of a relation whose label you changed everywhere shows the connections it had when you saved it.
-An exploration shows 150 images at most, and says how many are left out. The images it starts from come first, then the ones that you pinned or that were on screen, then the nearest.
+A save keeps whether you looked at Groups or at the web.
+A web shows 150 images at most, and says how many are left out. Groups shows them all. In a web, the images it starts from come first, then the ones that you pinned or that were on screen, then the nearest.
 
 ### The note
 
@@ -357,7 +383,7 @@ A detail thumbnail keeps the proportions of its image.
 The detail cache has a 96 MiB budget and two concurrent image decoders.
 The current viewport can show every image without retaining every full-size source in memory.
 
-The exploration view limits the displayed neighborhood to keep layout work bounded.
+The web limits the displayed neighborhood to keep layout work bounded. Groups has no limit.
 This limit does not remove records from the vault.
 Source file size, display size, and connection density affect performance.
 
@@ -396,6 +422,15 @@ While a file is damaged, some changes are refused, and the message names the fil
 
 You can rename and move files. A rename waits in `_Image Graph/Data/renames-to-apply.json` and is applied when the file can be read.
 If you restore a backup that is older than a rename, the graph finds the image through its note.
+
+When another program renames the note of an image, the graph finds it by the id in it.
+A copy that a sync makes of a note has the same id. The graph knows such a copy by its name, for example “harbour (conflicted copy)” or “harbour 2”, and does not use it.
+If only the copy is there, the graph shows no words for the image and writes nothing for it, because the note can still come back. The message names the copy.
+
+- If the note comes back, the graph uses it at once. You do not have to do anything.
+- If the note does not come back, give the copy the name of the note.
+
+If an image has two notes, a message says which one the graph uses. Put what you need into that note, and delete the other.
 It cannot do this for an image that has no note, or when two notes have the same `image_graph_id`.
 
 Keep a backup before you edit graph data outside Obsidian.

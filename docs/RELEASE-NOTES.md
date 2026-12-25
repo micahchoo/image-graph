@@ -1,3 +1,41 @@
+# 0.9.0
+
+See what belongs together among hundreds of connected images.
+
+- An exploration that starts with more than 40 images now opens in **Groups**. The images stand in rows, and each frame holds the images that a chain of connections joins. Its title says how many there are and, when there is room, which image is connected with the most others in it. Before, it was a web of lines: with 100 images, each image was 14 pixels wide and more than 1,000 pairs of lines crossed.
+- Groups shows every image. Before, an exploration stopped at 150, and of 500 images in 26 groups it showed no group whole.
+- Explore one image, and the frames say why the others are there: “shown on · 49 images”, “sold with · 22 images”. An image with two reasons stands in one frame that names both.
+- Select an image, and only what is connected with it stays bright. A sentence says how many images that is and by which labels. Up to 40 of its connections are drawn as lines.
+- Select the title of a frame to select all of its images. With `Shift`, a title adds its images, and a second press takes them out. A right click or a long press on a title has the actions for all of them, for example **Describe these 49 images…**. **Go to a group…** in the context menu lists every frame by its title.
+- Small groups and pairs come last, and images without a connection have a frame of their own.
+- **Web** and **Groups** at the top left, or the key `A`, change between the two. The web keeps your arrangement and your pins. A save keeps which one you used.
+- The graph remembers on this device which of the two you selected last. After **Web**, each new exploration opens as a web, until you select **Groups**.
+
+Limits:
+
+- A group is only what the connections say. One wrong connection between two groups makes them one group.
+- You cannot move or pin images in Groups. Select **Web** for that. The web still shows 150 images at most, and says how many are not in it.
+- When you add or remove a connection, the groups are sorted again. The image that you selected stays where it is on the screen.
+- With 2,000 images, each image is a few pixels wide until you zoom in, and the title of a small group is only a number. In a very small pane, or with very wide pictures, a frame can have no title. **Go to a group…** has it then.
+- Explorations that you saved before open as a web, as you left them. If you go back to 0.8.0, an exploration that you saved in Groups opens there as a web of at most 150 images.
+- After a save of an exploration with more than 1,000 connections, the graph can later say which connections are new or not there now, but not which were changed.
+
+Also corrected:
+
+- When the note of an image was renamed outside Obsidian, as a sync or a file manager does, the image lost its words in the graph and got a second note at the next change. The graph now finds the renamed note by the id in it, also when another note has the old name now. The links in the notes of the connected images follow at the next change of the image. It does not guess: when two notes have the id, or when the note names another image, it takes none, and the next change makes a new one. A second note that an earlier version made stays.
+- When the first note comes back before you change anything, the graph uses it again. When it comes back later, a message names the two notes and says which one the graph uses.
+- **Save** in the panel of an image wrote all that the panel showed when it was opened. What changed in the note since then, by **Describe**, in a tab or by a sync, was lost. Now it writes only what you changed in the panel.
+- A copy that a sync made of a note, with an English name such as “a (conflicted copy)” or “a 2”, is not taken for the note. While the note itself is not there, the graph shows no words for the image and writes nothing for it. A message says why, and names the copy. If you want the copy, give it the name of the note.
+- When you renamed a note of an image in Obsidian before the graph had made its first change in it, the next change made a second note.
+- When you gave an image the name of a deleted one, the two could be confused, and one got the connections of the other. An image that has a note or connections now keeps its own, also when the other one was deleted while Obsidian was closed. An image that has none takes the place of the deleted one, with its connections, as when you put a better copy there.
+- When you renamed an image and then put a new picture under its first name, the new one was not in the graph, or it got the words and connections of the renamed one. It is a picture of its own now.
+- The first change after a start waited until thousands of notes were checked and all picture sizes were read. In our tests with 6,000 images on a busy computer it took 9 to 57 seconds before, and 0.1 to 2 seconds now.
+- When Undo has to wait for a write, it says so. When a later change must be undone first, it names that change.
+- On a phone, the bar of Obsidian covered the zoom, the relation and the sentence about the exploration. They stand above it now.
+- A connection that began and ended at one point could stop the drawing of the graph.
+
+Your data files have the same form as before. If you go back to 0.8.0 after you renamed an image and put a new one under its first name, 0.8.0 can give the words of the one to the other, so describe the new image first. Tested in a desktop vault and in phone emulation. No screen reader and no real phone was used. The rename by a sync was tested with files that were renamed on the disk, not with two devices.
+
 # 0.8.0
 
 Write a property on the images themselves, one image after another or many at once.

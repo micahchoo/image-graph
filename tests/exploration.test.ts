@@ -203,30 +203,31 @@ describe('paths', () => {
  });
 });
 
-describe('the cap', () => {
+describe('the cap of a web', () => {
+ const web = (data: GraphSnapshot, ex: Exploration) => { ex.setArrange('web'); ex.rebuild(data); return ex; };
  const wide = snapshotOf(
   ['root', ...Array.from({length: 400}, (_, n) => `n${n}`)],
   Array.from({length: 400}, (_, n) => edge(`e${n}`, 'root', `n${n}`)),
  );
 
  it('is one number, and a capped neighbourhood says so', () => {
-  const ex = Exploration.fromImages(wide, ['root'], CAMERA)!;
+  const ex = web(wide, Exploration.fromImages(wide, ['root'], CAMERA)!);
   expect(ex.graph.ids.length).toBe(EXPLORE_LIMIT);
   expect(ex.graph.capped).toBe(true);
  });
 
  it('counts the starting pictures too', () => {
   const every = wide.images.map(image => image.id);
-  const ex = Exploration.fromImages(wide, every, CAMERA)!;
-  expect(ex.roots.length).toBe(EXPLORE_LIMIT);
+  const ex = web(wide, Exploration.fromImages(wide, every, CAMERA)!);
+  expect(ex.graph.beyond).toBe(every.length - EXPLORE_LIMIT);
   expect(ex.graph.ids.length).toBe(EXPLORE_LIMIT);
   expect(ex.graph.capped).toBe(true);
  });
 
  it('holds after a rebuild and for a relation too', () => {
   const ex = Exploration.fromImages(wide, ['root'], CAMERA)!;
-  ex.setDepth(3); ex.rebuild(wide);
+  ex.setDepth(3); web(wide, ex);
   expect(ex.graph.ids.length).toBe(EXPLORE_LIMIT);
-  expect(Exploration.fromRelation(wide, 'related', CAMERA)!.graph.ids.length).toBe(EXPLORE_LIMIT);
+  expect(web(wide, Exploration.fromRelation(wide, 'related', CAMERA)!).graph.ids.length).toBe(EXPLORE_LIMIT);
  });
 });

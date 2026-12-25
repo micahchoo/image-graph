@@ -13,6 +13,7 @@ Explore your image vault, mark regions, and connect images with labeled relation
 - Optional arrows in either direction or both directions.
 - Image metadata and tags in ordinary companion Markdown notes.
 - Exploration from one image through one, two, or three connection steps.
+- Large explorations in groups: which images belong together, why, and which are the exceptions.
 - Separate expansion of neighbors, pinned images, and path highlights.
 - Explorations saved under a name, each as a note that you can link to.
 - Search by property, tag or relation, with the values that exist offered as you type.
@@ -54,6 +55,7 @@ Later sessions reuse these thumbnails from the vault.
 | Explore an image | `E` |
 | Find images | `F` |
 | Describe images | `D` |
+| Show an exploration in groups, or as a web | `A` |
 | Save an exploration | `S` |
 | Open a saved exploration | `O` |
 | Open properties | `I` |
@@ -94,6 +96,8 @@ Type, and `Enter` writes the value and goes to the next image that has none.
 Select several images to write on all of them. The bar first says how many notes change, and which values go.
 The [guide](docs/guide.md#describe-images) has the details.
 
+![Twelve invented landscapes with the name of an artist on each. Three are selected: the new name stands on the image, and an old name is struck through. The bar says that three notes change.](https://raw.githubusercontent.com/micahchoo/image-graph/0.9.0/docs/describe.png)
+
 ## Explore connections
 
 Exploration centers on one image, or on every image you selected.
@@ -103,11 +107,18 @@ Paths can enter one region and continue through another region of the same image
 The relation filter highlights matching connections without hiding the surrounding three-hop paths.
 Choose **Focus selected** for a closer view of an image.
 
+With more than 40 images, an exploration opens in **Groups**: rows of images in frames, where each frame holds what a chain of connections joins.
+Around one image, each frame holds the images with the same reason, such as “sold with”.
+Select a title to select its images, or an image to see how it is connected.
+**Web** at the top left, or `A`, shows the lines instead, for you to arrange. The graph remembers which one you selected last.
+
+![One hundred invented landscapes in nine frames. Each title says how many images the frame has.](https://raw.githubusercontent.com/micahchoo/image-graph/0.9.0/docs/groups.png)
+
 Exploration follows connections in either direction.
 Arrowheads still show each connection's stated direction.
 A path through several images does not assert a direct relationship between its ends.
 
-Exploration uses a temporary force layout organized into hop bands.
+The web is a temporary force layout organized into hop bands.
 The starting image stays centered when you fit the connections.
 Background connections and region outlines stay faint.
 Selecting an image or hovering over a connection reveals relevant labels.

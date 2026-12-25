@@ -16,7 +16,7 @@ Canvas renderer src/canvas-renderer.ts exports CanvasRenderer, FrameState and Pa
 - The richer sibling of render.ts#renderScene (still images for note embeds and PNG export). The two agree on culling, palette and captions because both read geometry.ts and presentation.ts; they part company over caching, hover, drafts and routed connections, which only a live canvas has.
 - A connection is only NAMED when it is relevant — selected, hovered, on the traced path, or matching the filter. Every connection is still drawn.
 
-Catalog module src/catalog.ts exports nextCatalog, isCatalogImage and stableId:
+Catalog module src/catalog.ts exports nextCatalog, isCatalogImage, stableId and freeId (the id of a new picture whose stableId a renamed picture has; outside the store ask `store.idAt(path)`):
 - Pure. The whole-vault layout is derived, not stored: one record per image file, each as wide as its own picture, wrapped into rows in path order.
 - A placed image keeps its position and takes no slot in the rows. A record whose file has gone is marked missing, never dropped. An id is a function of the path.
 
@@ -71,22 +71,24 @@ Storage module src/store.ts exports GraphStore:
 - renamePath(oldPath: string, newPath: string): Promise<void>
 - flush(): Promise<void>
 
-The graph is four pure modules (one file, graph.ts, until 2026-09-21; none imports obsidian):
+The graph is five pure modules (one file, graph.ts, until 2026-09-21; none imports obsidian):
 - src/traversal.ts — neighborhood(snapshot, rootId, depth, expanded: Set<string>, limit?: number): Neighborhood — no relation filter; one relation is relationNeighborhood, and dimming is presentation.ts. Neighborhood has ids: string[], edges: EdgeRecord[], distances: Map<string,number>, parents: Map<string,{imageId:string;edge:EdgeRecord}>, capped: boolean. tracePath(rootId, targetId, neighborhood): Array<{from:string;to:string;edge:EdgeRecord}>. relationNames(snapshot).
 - src/force-layout.ts — forceLayout(images: ImageRecord[], neighborhood, rootId, pinned: Set<string>, previous: Map<string,Rect>): Map<string,Rect>; hopRadii.
+- src/groups.ts — sheetOf(images, neighborhood, start): Sheet, the groups with a place for each image; groupTitle, sheetText and tiesText are every word about them, and tiesOf counts what one image is connected with. The words about bright images take the set that the canvas draws with (`lit` in the view), so the two cannot differ. A group is a chain of connections or a shared label, and never a guess. group-titles.ts draws frames and titles for the canvas and for the still renderer.
 - src/edge-endpoints.ts — endpointPosition(endpoint: Endpoint, images: Map<string,Rect>, regions: Map<string,RegionRecord>): Point; edgeEndpoints(edge, images, regions): boundary-clipped source and target points for drawing and hit detection.
 - src/region-shape.ts — parseRegionShape, regionHandles, resizeRegion, containsRegion(point: Point, shape: RegionShape): boolean (point normalized to image).
 - relationOf(properties) lives in properties.ts with the rest of what a property may hold; parseProperties is the only reader of a property value.
 - One Palette (presentation.ts) serves the live canvas and the still renderer, with the theme's font; ROUTE_LIMIT and ROUTE_MIN_SCALE are routing.ts's.
 
 Exploration module src/exploration.ts exports Exploration and EXPLORE_LIMIT:
-- Exploration.fromImages(snapshot, imageIds, savedCamera) and .fromRelation(snapshot, relation, savedCamera) return null rather than an empty view.
+- Exploration.fromImages(snapshot, imageIds, savedCamera, chosen?) and .fromRelation(snapshot, relation, savedCamera, chosen?) return null rather than an empty view.
 - anchor is the one starting picture; two or more roots, or a relation, anchor nothing. countsHops is false for a relation.
 - isRoot is a starting picture (ringed, never a path's far end); isAnchor is the one image never moved or pinned. togglePin and pin refuse only the anchor.
 - setDepth clamps to 1..3 and clears expanded; expand is a no-op for a relation. Both mark the question changed.
 - rebuild(snapshot) recomputes the graph and the layout. After a changed question every unpinned image settles again from where it was; otherwise every placed image is held and only newcomers are placed, so a vault change moves nothing.
-- pathTo(imageId) traces back to whichever root reached the image. The traversal caps starting images along with the rest.
-- filter dims connections and never reaches the traversal. EXPLORE_LIMIT is the one cap, and the status text reads it.
+- pathTo(imageId) traces back to whichever root reached the image. In a web the traversal caps starting images along with the rest.
+- filter dims connections and never reaches the traversal. EXPLORE_LIMIT is the one cap of a web, and the status text reads it.
+- arrange is `web` or `groups`; more than GROUPS_FROM images at the start open in groups, unless `chosen` is `web`: the view keeps on the device which one the person selected last. sheet is what groups.ts made of the graph, or null in a web. positions reads the sheet or the places of the web, which stay while the groups are on screen; nothing writes into a sheet.
 - New exploration behaviour goes here, not in the view. The view keeps the camera, the selection and the two select elements.
 
 Gestures module src/gestures.ts exports Mode, DRAG_THRESHOLD, movedEnough, pressIntent, dragBecomes, pinchFrom and pinchStep:
@@ -142,6 +144,9 @@ Describe modules:
 - src/drafts.ts is the list of what is in no note yet. It belongs to the plugin, and each bar watches it. A row goes in before its write starts and leaves for the images whose notes have the value (`end`). The stored list is read before the first write to it, or that write would erase it. A row that goes by itself keeps its place for three seconds and while the pointer is in the list. After a load every row is `left`: nothing is written that a person did not see.
 - The end of a write moves nothing: a person can be typing on another image. Obsidian's cache is behind the disk after a write, so `written` answers until the cache says the same.
 - store.ts#changeProperty: each change names the value that the person saw (`before`), and the comparison is made inside `vault.process`. Never fill `before` from the note at the moment of the write.
+- A note that was found under another name (`followed`) keeps its old place in the record until a change of its image. Mark each new way of writing about an image with `changing`; `mutate` then calls keepMoved, which corrects the links in the other notes first and the record last, so that the app can stop anywhere.
+- While `followed` has the image, its first note wins again as soon as it is there (`firstNotesBack`). Before you write in a note, call `certainNotes`: it finds the note, and refuses when only a sync's copy of it is there (`looksLikeCopy`). No timer decides this.
+- `tests/owners.test.ts` has a small model of which picture owns which words, with random renames, deletes, copies and starts. Run it with more seeds after a change in `nextCatalog`, `renamePath` or `findMovedNotes`: `SEEDS=3000 npx vitest run tests/owners.test.ts`.
 - src/note-property.ts and src/note-text.ts change lines and never write a note anew. A step of the history keeps the lines as they stood (`lines`), so that undo gives the same bytes. Steps of 0.7.0 have none and still work.
 
 Spatial module src/spatial.ts exports SpatialIndex(order, positions):

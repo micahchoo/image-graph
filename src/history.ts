@@ -80,6 +80,7 @@ const AGREED_MS = 10 * 60 * 1000;
  */
 export class History {
  private steps: Step[] = [];
+ step(id: number): Step | undefined { return this.steps.find(step => step.id === id); }
  private last = 0;
  /** Steps made, undone or done again since this start. Not told from the clock, which can have been wrong before. */
  private readonly here = new Set<number>();

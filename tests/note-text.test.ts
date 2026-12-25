@@ -50,6 +50,17 @@ describe('a change that a person makes in the graph', () => {
   await store.writeMetadata(A, {...await store.readMetadata(A), artist: 'Monet'}); expect(file.text).toBe(was.text.replace("'Turner'", "'Monet'"));
   const {list: _gone, ...rest} = await store.readMetadata(A); await store.writeMetadata(A, rest); expect(file.text).toBe(was.text.replace("'Turner'", "'Monet'").replace('list: "a, b"\n', ''));
  });
+ it('leaves what changed in the note while the panel was open, and writes only what the person changed there', async () => {
+  const {store, file} = await started('mood: a\nartist: Turner\nplace: Rome\n'), shown = await store.readMetadata(A);
+  file.text = file.text.replace('mood: a\n', 'mood: calm\n').replace('place: Rome\n', 'year: 1842\n');
+  await store.writeMetadata(A, {...shown, artist: 'Monet', said: 'yes'}, shown);
+  expect(readNote(file.text)?.front).toMatchObject({mood: 'calm', year: 1842, artist: 'Monet', said: 'yes'}); expect(readNote(file.text)?.front).not.toHaveProperty('place');
+ });
+ it('takes out what the person took out of the panel, and nothing that the panel never showed', async () => {
+  const {store, file} = await started('mood: a\nartist: Turner\n'); await store.writeMetadata(A, {mood: 'a'}, {mood: 'a', artist: 'Turner'});
+  expect(readNote(file.text)?.front).not.toHaveProperty('artist');
+  await store.writeMetadata(A, {said: 'yes'}, {}); expect(readNote(file.text)?.front).toMatchObject({mood: 'a', said: 'yes'});
+ });
  it('changes only the name of the image when the image is renamed', async () => {
   const {vault, store, file, was} = await started(`${own}connections:\n  - "${LINK}"\n`);
   vault.rename('A.png', 'C.png'); await store.renamePath('A.png', 'C.png'); expect(file.text).toBe(was.text.replace('[[A.png]]', '[[C.png]]'));

@@ -37,7 +37,7 @@ import {FindIndex} from './find-index';
 import type {NoteFacts} from './facts';
 import {findBlock} from './saved-exploration';
 import {LeftExplorations,SleepingTabs,type Kept} from './exploration-session';
-import {isCatalogImage, stableId} from './catalog';
+import {idsByPath, isCatalogImage} from './catalog';
 import {extractionPath, findExtractionPosition, regionCrop} from './extraction';
 import {detached} from './dom';
 import {type GraphHost, type ImageRecord, type RegionRecord, type EdgeRecord, type NoteFront, type Properties, type PropertyChange, type PropertyValue, type ViewFrame} from './types';
@@ -47,6 +47,8 @@ const isImage=isCatalogImage;
 const extractionEdgeId=(imageId:string,regionId:string)=>`derived-${imageId}-${regionId}`;
 /** How long changed notes wait for each other. */
 const NOTES_MS=500;
+/** Longer than a write that nobody notices. */
+const WAITS_MS=400;
 const errorMessage=(error:unknown)=>error instanceof Error?error.message:String(error);
 const letters=(n:number)=>`${n.toLocaleString()} character${n===1?'':'s'}`;
 
@@ -141,6 +143,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
     getSnapshot:()=>this.getSnapshot(),
     subscribe:(callback:()=>void)=>this.subscribe(callback),
     thumbnail:(image:ImageRecord,ready:()=>void,pixels?:number)=>this.thumbnail(image,ready,pixels),
+    overviewThumbnail:(image:ImageRecord,ready:()=>void)=>this.overviewThumbnail(image,ready),
     reveal:(path:string)=>this.revealPath(path),
     exploreRelation:async(relation:string)=>{(await this.openGraph()).exploreRelation(relation);},
     findIndex:this.findIndex,
@@ -178,7 +181,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
    menu.addItem(item=>item.setTitle('Explore image connections').setIcon('compass').onClick(()=>this.run(async()=>{const view=await this.openGraph();const image=this.getSnapshot().images.find(i=>i.path===file.path);if(image)view.exploreImage(image.id);})));
   }));
   // A value in a note is known here when Obsidian has read the note, which is after the note was written.
-  this.registerEvent(this.app.metadataCache.on('changed',(file,_text,cache)=>{if(cache.frontmatter?.image_graph_id!==undefined||this.isNote(file.path))this.findIndex.changed();}));
+  this.registerEvent(this.app.metadataCache.on('changed',(file,_text,cache)=>{const id:unknown=cache.frontmatter?.image_graph_id;if(id!==undefined||this.isNote(file.path))this.findIndex.changed();/* The note of an image under another name: a program outside Obsidian can have renamed it. */if(typeof id==='string'&&this.store.notePlace(id)!==file.path)this.notesSoon();}));
   this.registerEvent(this.app.metadataCache.on('resolved',()=>this.findIndex.settled()));
   this.registerEvent(this.app.vault.on('create',file=>this.scheduleRefresh(file)));
   this.registerEvent(this.app.vault.on('delete',file=>this.scheduleRefresh(file)));
@@ -211,9 +214,17 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   const {images}=this.getSnapshot();if(this.notePaths.of!==images)this.notePaths={of:images,paths:new Set(images.flatMap(image=>image.metadataPath??[]))};
   return this.notePaths.paths.has(path);
  }
+ /** A note that was away can come back after the graph took another one for its image. Said once for each pair. */
+ private tellSecondNotes(){
+  if(!this.alive)return;const news=this.store.secondNotes().filter(({uses,other})=>!this.toldSecond.has(`${uses}\n${other}`));if(!news.length)return;
+  for(const {uses,other} of news)this.toldSecond.add(`${uses}\n${other}`);
+  const [{name,uses,other}]=news,place=(path:string)=>`“${path.replace(/\.md$/,'')}”`;
+  say(`Image Graph: “${name}” has two notes. The graph uses ${place(uses)}, and not ${place(other)}. Put what you need into the first one, and delete the other.${news.length>1?` ${(news.length-1).toLocaleString()} more ${news.length===2?'image has':'images have'} two notes: ${listNames(news.slice(1).map(item=>item.name))}.`:''}`,{ms:60000});
+ }
+ private readonly toldSecond=new Set<string>();
  private notePaths:{of:unknown;paths:ReadonlySet<string>}={of:null,paths:new Set()};
  /** One property for a thousand images is a thousand of these. Each telling draws the whole graph again, so they share one. */
- private notesSoon(){if(this.notesTimer===undefined)this.notesTimer=this.window.setTimeout(()=>{this.notesTimer=undefined;this.changed();},NOTES_MS);}
+ private notesSoon(){if(this.notesTimer===undefined)this.notesTimer=this.window.setTimeout(()=>{this.notesTimer=undefined;this.run(async()=>{await this.store.followMovedNotes();this.tellSecondNotes();this.changed();});},NOTES_MS);}
  private refreshSoon(){
   // A sync that writes file after file must not put the reading off for as long as it runs.
   const now=this.window.performance.now();this.waitingSince??=now;
@@ -239,6 +250,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
     await this.store.syncCompanionLinks();
    }
   }catch(error){say(`Image Graph: ${errorMessage(error)}`,{ms:8000});}
+  this.tellSecondNotes();
   this.window.clearTimeout(this.tellTimer);
   if(!files.length){if(this.damageText)unsay(this.damageText);if(this.toldDamage)say('Every data file of the graph can be read again.',{ms:8000});this.toldDamage='';return;}
   // A repair or a restore leaves less damage than before. Only damage not yet announced is news.
@@ -285,7 +297,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   const file=this.app.vault.getAbstractFileByPath(ANNOTATION_INDEX);
   if(!(file instanceof TFile)){this.regionNotes=new Map();this.store.setForeignRegions([]);await this.store.syncAnnotationLinks(new Map());return;}
   try{
-   const text=await this.app.vault.cachedRead(file),byPath=new Map(this.getSnapshot().images.map(image=>[image.path,image.id]));
+   const text=await this.app.vault.cachedRead(file),byPath=idsByPath(this.getSnapshot().images);
    const read=readAnnotationIndex(text,byPath);
    if(read.skipped.invalid)console.warn(`Image Graph: ${read.skipped.invalid} Image Annotation region${read.skipped.invalid===1?'':'s'} could not be read.`);
    this.regionNotes=read.notes;this.store.setForeignRegions(read.regions,read.sources);this.annotationWarning='';
@@ -329,8 +341,10 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   // The index of the other plugin can also have changed a moment ago, and a connection can end at a region of it.
   if(this.reloadAnnotations)await this.syncAnnotations();
   let pressed;
+  // A press with no answer looks like one that was not felt.
+  const waits=`${direction==='undo'?'Undo':'Redo'} waits until the write before it has ended.`,timer=this.window.setTimeout(()=>say(waits,{stays:'turn',ms:120000}),WAITS_MS),began=()=>{this.window.clearTimeout(timer);unsay(waits);};
   try{
-   pressed=await this.store.press(direction,{id});
+   pressed=await this.store.press(direction,{id,began});
    if(pressed&&!pressed.taken){
     const {step}=pressed;
     this.questions++;
@@ -339,7 +353,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
     if(!yes||!this.alive)return;
     pressed=await this.store.press(direction,{id:step.id,agreed:true});
    }
-  }finally{this.sizes?.republish();}// It reads the store again, and that forgets the widths.
+  }finally{began();this.sizes?.republish();}// It reads the store again, and that forgets the widths.
   if(!pressed){say(`Nothing to ${direction}.`);return;}
   const {step,left}=pressed,one=left.length===1;
   say(`${direction==='undo'?'Undid':'Redid'}: ${step.label} (${step.what})${step.when==='just now'?'':direction==='undo'?`, made ${step.when}`:`, undone ${step.when}`}.${left.length?` ${left.length.toLocaleString()} ${one?'note was':'notes were'} left alone, because ${one?'it':'they'} changed since then or ${one?'is':'are'} not there any more: ${listNames(left)}.`:''}`,left.length?{ms:15000}:{});
@@ -349,7 +363,7 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
  async saveEdge(edge:EdgeRecord){await this.store.upsertEdge(edge);}
  async deleteEdge(id:string){await this.store.removeEdge(id);}
  async readMetadata(id:string){return this.store.readMetadata(id);}
- async saveMetadata(id:string,properties:Properties){await this.store.writeMetadata(id,properties);}
+ async saveMetadata(id:string,properties:Properties,shown?:Properties){await this.store.writeMetadata(id,properties,shown);}
  async openCompanion(id:string){const file=await this.store.ensureCompanion(id);await this.app.workspace.getLeaf('tab').openFile(file);}
  async openImage(id:string){const image=this.getSnapshot().images.find(i=>i.id===id);const file=image&&this.app.vault.getAbstractFileByPath(image.path);if(!(file instanceof TFile))throw new Error('The image file is missing.');await this.app.workspace.getLeaf('tab').openFile(file);}
  regionNote(id:string){return this.regionNotes.get(id);}
@@ -418,9 +432,9 @@ export default class ImageGraphPlugin extends Plugin implements GraphHost {
   ctx.drawImage(img,crop.sourceX,crop.sourceY,crop.sourceWidth,crop.sourceHeight,0,0,crop.width,crop.height);
   const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(new Error('Image encoding failed.')),'image/png'));
   await ensureFolder(this.app,EXTRACTED_ROOT);
-  const path=normalizePath(extractionPath(region.label,image.path,candidate=>!!this.app.vault.getAbstractFileByPath(candidate)||this.store.isBlocked('images',stableId(candidate))||this.store.isBlocked('edges',extractionEdgeId(stableId(candidate),region.id))));
+  const path=normalizePath(extractionPath(region.label,image.path,candidate=>!!this.app.vault.getAbstractFileByPath(candidate)||this.store.isBlocked('images',this.store.idAt(candidate))||this.store.isBlocked('edges',extractionEdgeId(this.store.idAt(candidate),region.id))));
   // Asked before the picture is written: a refusal after it would leave a picture with no record of its source.
-  await this.store.assertSavable({images:[stableId(path)],edges:[extractionEdgeId(stableId(path),region.id)],notes:[image.id]});
+  await this.store.assertSavable({images:[this.store.idAt(path)],edges:[extractionEdgeId(this.store.idAt(path),region.id)],notes:[image.id]});
   await this.app.vault.createBinary(path,await blob.arrayBuffer());await this.store.refreshCatalog();
   const extracted=this.getSnapshot().images.find(i=>i.path===path);if(!extracted)throw new Error('The extracted image was not added to the catalog.');
   const dimensions=exploreSize({width:crop.sourceWidth,height:crop.sourceHeight},240);

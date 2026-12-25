@@ -9,7 +9,7 @@ export type Command=
  |{kind:'mode';mode:'rect'|'polygon'|'move'}
  |{kind:'connect'}|{kind:'explore'}|{kind:'expand'}|{kind:'pin'}|{kind:'properties'}
  |{kind:'home'}|{kind:'zoom';to:'reset'|'all'|'selection'}
- |{kind:'save'}|{kind:'open'}|{kind:'find'}|{kind:'describe'}|{kind:'finish'}|{kind:'delete'}|{kind:'menu'}|{kind:'help'}|{kind:'undo'}|{kind:'redo'}
+ |{kind:'arrange'}|{kind:'save'}|{kind:'open'}|{kind:'find'}|{kind:'describe'}|{kind:'finish'}|{kind:'delete'}|{kind:'menu'}|{kind:'help'}|{kind:'undo'}|{kind:'redo'}
  |{kind:'nudge';dx:number;dy:number;far:boolean};
 
 const ARROWS:Record<string,[number,number]>={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
@@ -57,6 +57,7 @@ export function commandFor(event:KeyboardEvent):Command|null{
   case'o':return event.repeat?null:{kind:'open'};
   case'f':return event.repeat?null:{kind:'find'};
   case'd':return event.repeat?null:{kind:'describe'};
+  case'a':return event.repeat?null:{kind:'arrange'};
   case'0':return{kind:'home'};
   case'enter':return{kind:'finish'};
   case'delete':case'backspace':return{kind:'delete'};
@@ -109,6 +110,7 @@ export const SHORTCUTS:Array<{group:string;rows:Array<[string,string]>}>=[
  ]},
  {group:'Explore',rows:[
   ['E','Explore the selected images and their connections'],
+  ['A','Show the exploration in groups, or as a web'],
   ['X','Expand the neighbours of the selected images'],
   ['P','Pin the selected images, or unpin them when all are pinned'],
   ['S','Save this exploration under a name, or save its changes'],

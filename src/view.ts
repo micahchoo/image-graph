@@ -7,7 +7,8 @@ import {relationNames} from './traversal';
 import {isRecord, relationOf, RESERVED_KEYS, propertyMessage} from './properties';
 import {isForeignRegion} from './annotations';
 import {renderPropertyBuilder} from './property-builder';
-import {EXPLORE_LIMIT, Exploration} from './exploration';
+import {EXPLORE_LIMIT, Exploration, type Arrange} from './exploration';
+import {groupTitle, sheetText, tiesOf, tiesText, type Group} from './groups';
 import {fingerprint, readBlock, savedFind, writeBlock, type SavedExploration, type SavedFind} from './saved-exploration';
 import {FindPanel} from './find-panel';
 import {findNews} from './find-news';
@@ -20,7 +21,7 @@ import {gridSize, packRows, rowWidth} from './layout';
 import {listNames, type SavedNote, type WayBack} from './explorations';
 import {say, unsay} from './say';
 import {limitText, newsText, readKept, type Kept} from './exploration-session';
-import {DifferentModal, ExplorationPicker, LeftPicker, NameModal, type Choice} from './exploration-modals';
+import {DifferentModal, ExplorationPicker, GroupPicker, LeftPicker, NameModal, type Choice} from './exploration-modals';
 import {renamed} from './renames';
 import {baseName} from './links';
 import {NOTHING, imageSelection, keepImages, type Selection} from './selection';
@@ -61,6 +62,8 @@ const FOUND_MS=160;
 const MIN_VIEWPORT=200;
 /** An image narrower than this shows too little of what is written on it. */
 const READABLE=130;
+/** Kept on the device for this vault, and in no note: how one screen shows a large exploration says nothing about another. */
+const ARRANGE_KEY='image-graph-arrange';
 const copy=(r:Rect):Rect=>({x:r.x,y:r.y,width:r.width,height:r.height});
 const relation=(e:EdgeRecord)=>relationOf(e.properties)??'related to';
 
@@ -147,6 +150,7 @@ export class ImageGraphView extends ItemView {
  private cardName!:HTMLElement;
  private cardState!:HTMLElement;
  private cardSave!:HTMLButtonElement;
+ private arrangeButtons:Array<{button:HTMLButtonElement;arrange:Arrange}>=[];
  private cardNews!:HTMLElement;
  private renderedCard='';
  /** What a restart left in this tab, until the graph has been read. */
@@ -297,6 +301,8 @@ export class ImageGraphView extends ItemView {
   const cardRow=this.card.createDiv({cls:'image-graph-card-row'});
   this.cardName=cardRow.createSpan({cls:'image-graph-card-name'});this.cardState=cardRow.createSpan({cls:'image-graph-card-state'});
   this.cardSave=button(cardRow,'Save',()=>{this.saveExploration();this.canvas.focus();});
+  const kinds=cardRow.createDiv({cls:'image-graph-arrange',attr:{role:'group','aria-label':'Arrangement'}});
+  this.arrangeButtons=(['web','groups'] as const).map(arrange=>{const b=button(kinds,arrange==='web'?'Web':'Groups',()=>{this.setArrange(arrange);this.canvas.focus();});b.setAttribute('aria-label',arrange==='web'?'Web: images and lines, for you to arrange':'Groups: images in rows, by what connects them');return{button:b,arrange};});
   const more=cardRow.createEl('button',{cls:'image-graph-icon-button',attr:{'aria-label':'Actions for this exploration','aria-haspopup':'menu'}});setIcon(more,'more-horizontal');
   this.registerDomEvent(more,'click',()=>{const r=more.getBoundingClientRect(),menu=new Menu();this.explorationItems((label,icon,action)=>{menu.addItem(i=>i.setTitle(label).setIcon(icon).onClick(action));});menu.showAtPosition({x:r.left,y:r.bottom});});
   this.cardNews=this.card.createDiv({cls:'image-graph-card-news is-hidden',attr:{role:'status'}});
@@ -330,7 +336,7 @@ export class ImageGraphView extends ItemView {
   this.registerDomEvent(this.canvas,'pointerup',event=>this.pointerUp(event));
   this.registerDomEvent(this.canvas,'pointercancel',()=>this.cancel());
   this.registerDomEvent(this.canvas,'pointerleave',()=>{this.hoverPoint=null;this.hoverRead=null;this.hover=null;this.grip=null;this.schedule();});
-  this.registerDomEvent(this.canvas,'contextmenu',event=>{event.preventDefault();this.clearLongPress();this.drag=null;const hit=this.hit(this.world(event));this.pointAt(hit);this.menu(event,hit,event);});
+  this.registerDomEvent(this.canvas,'contextmenu',event=>{event.preventDefault();this.clearLongPress();this.drag=null;const p=this.world(event);this.menuAt(p,this.hit(p),event,event);});
   this.registerDomEvent(this.canvas,'dblclick',event=>{if(this.mode==='polygon'){event.preventDefault();this.finishPolygon();}});
   this.registerDomEvent(this.canvas,'wheel',event=>this.wheel(event),{passive:false});
   this.registerDomEvent(this.canvas,'keydown',event=>this.keydown(event));this.registerDomEvent(this.canvas,'keyup',event=>{if(event.code==='Space')this.space=false;});
@@ -387,7 +393,7 @@ export class ImageGraphView extends ItemView {
    marquee:drag?.kind==='marquee'&&drag.marquee?{start:drag.start,last:drag.marquee.last}:null,
    draft:this.draft,
    zooming:Boolean(this.zoomCursor||this.pinch),
-   highlight:new Set(this.path().map(step=>step.edge.id)),found:this.describer.open?this.describer.taking:this.foundSet,plate:this.describer.open?id=>this.describer.plate(id):null,
+   highlight:new Set(this.path().map(step=>step.edge.id)),found:this.lit().ids,plate:this.describer.open?id=>this.describer.plate(id):null,
   });
   this.stats={visible,drawMs:performance.now()-start,frameMs:this.lastDraw?start-this.lastDraw:0};this.lastDraw=start;
   const filter=this.exploration?.filter??'',steps=this.path();
@@ -403,8 +409,17 @@ export class ImageGraphView extends ItemView {
   if(ex&&this.canvas.clientWidth>=MIN_VIEWPORT)this.inView=this.opened?.camera===this.camera?this.opened.view:this.viewRect(this.canvas.clientWidth,this.canvas.clientHeight);
   this.syncCard();this.keepState();this.syncFinder();
   this.syncStatus(visible,filter);this.announce();
-  this.pathText.toggleClass('is-hidden',!ex);if(ex?.relation){this.pathText.setText(`${ex.renamedRelation?`Connections that were labelled “${ex.relation}”`:`Every connection labelled “${ex.relation}”`} · ${ex.graph.ids.length} image${ex.graph.ids.length===1?'':'s'}${ex.graph.capped?` · limit ${EXPLORE_LIMIT}`:''}. Choose another relation below, or Vault to leave.`);}else if(ex){const target=[...this.selected][0];this.pathText.setText(target&&!ex.isRoot(target)&&steps.length?`One shortest path · ${steps.length} hops\n`+steps.map(step=>{const e=step.edge,forward=e.source.imageId===step.from,from=forward?e.source:e.target,to=forward?e.target:e.source,arrow=e.direction==='both'?'↔':e.direction==='none'?'—':(e.direction==='forward')===forward?'→':'←';return `${this.scene.describe(from)} ${arrow} ${relation(e)} ${arrow} ${this.scene.describe(to)}`;}).join('\n'):ex.roots.length>1?`${ex.roots.length} starting images · select an image to trace its path from the nearest of them.`:'Starting image anchored · select an image to trace its path. Links can be traversed either way.');}
+  this.pathText.toggleClass('is-hidden',!ex);for(const {button,arrange} of this.arrangeButtons)if(ex&&button.getAttribute('aria-pressed')!==String(ex.arrange===arrange)){button.toggleClass('is-active',ex.arrange===arrange);button.setAttribute('aria-pressed',String(ex.arrange===arrange));}
+  if(ex?.sheet)this.syncGroupText(ex);else if(ex?.relation){this.pathText.setText(`${ex.renamedRelation?`Connections that were labelled “${ex.relation}”`:`Every connection labelled “${ex.relation}”`} · ${ex.graph.ids.length} image${ex.graph.ids.length===1?'':'s'}${ex.graph.capped?` · limit ${EXPLORE_LIMIT}, and ${ex.graph.beyond.toLocaleString()} more in Groups`:''}. Choose another relation below, or Vault to leave.`);}else if(ex){const target=[...this.selected][0];this.pathText.setText(target&&!ex.isRoot(target)&&steps.length?`One shortest path · ${steps.length} hops\n`+steps.map(step=>{const e=step.edge,forward=e.source.imageId===step.from,from=forward?e.source:e.target,to=forward?e.target:e.source,arrow=e.direction==='both'?'↔':e.direction==='none'?'—':(e.direction==='forward')===forward?'→':'←';return `${this.scene.describe(from)} ${arrow} ${relation(e)} ${arrow} ${this.scene.describe(to)}`;}).join('\n'):ex.roots.length>1?`${ex.roots.length} starting images · select an image to trace its path from the nearest of them.`:'Starting image anchored · select an image to trace its path. Links can be traversed either way.');}
  }
+ /** The images that stay bright, or null for all of them, and whether the connections of the selection chose them. The canvas and the words about it both ask here. */
+ private lit():{ids:ReadonlySet<string>|null;byTies:boolean}{
+  if(this.describer.open)return{ids:this.describer.taking,byTies:false};
+  return this.foundSet?{ids:this.foundSet,byTies:false}:{ids:this.scene.bright(),byTies:true};
+ }
+ private groupKey:unknown[]=[];
+ /** Read again only when the selection or the graph changed: it goes through every connection. */
+ private syncGroupText(ex:Exploration){const key=[ex.sheet,this.selection,ex.filter,this.lit().ids];if(key.every((value,n)=>value===this.groupKey[n])&&this.pathText.textContent)return;this.groupKey=key;this.pathText.setText(this.groupText(ex));}
  /** The panel shows what is selected and which images are here, and it is not drawn again for each frame. */
  private finderKey:unknown[]=[];
  private syncFinder(){const key=[this.selection,this.positions,this.exploring,this.host.damagedFiles().length];if(key.every((value,n)=>value===this.finderKey[n]))return;this.finderKey=key;this.finder.refresh();this.describer.refresh();}
@@ -432,7 +447,7 @@ export class ImageGraphView extends ItemView {
    :this.mode==='move'?'Drag an image to move · shift-drag selects · positions snap to the 40px grid'
    :this.mode==='connect'?(this.pending?'Choose target':'Choose source')
    :this.mode==='rect'?'Drag across an image to draw a region':'Click the corners of a region');
-  if(ex?.graph.capped)parts.push(`Neighborhood limit: ${EXPLORE_LIMIT}`);
+  if(ex?.graph.capped)parts.push(`Web limit: ${EXPLORE_LIMIT}`);
   if(filter)parts.push(`${this.scene.shownEdges().filter(e=>relation(e)===filter).length} matching links; context dimmed`);
   const text=parts.join(' · ');
   if(text!==this.statusText){this.statusText=text;this.status.setText(text);}
@@ -601,6 +616,12 @@ export class ImageGraphView extends ItemView {
  /** A right-click or a long press: whatever it lands on becomes the selection, unless it is
   * already part of one, in which case the selection stands and the menu acts on all of it. */
  private pointAt(hit:Hit|null){if(hit&&this.scene.holds(hit))return;this.select(hit,false);}
+ /** A title stands for its images, so its menu is about them. */
+ private menuAt(p:Point,hit:Hit|null,point:{clientX:number;clientY:number},event?:MouseEvent){
+  const group=hit?null:this.scene.groupAt(p);if(!group){this.pointAt(hit);this.menu(point,hit,event);return;}
+  if(!this.scene.holdsGroup(group))this.selectGroup(group);
+  this.menu(point,{endpoint:{imageId:group.images[0]}},event,false,true);
+ }
  private select(hit:Hit|null,multiple=false){
   this.metadataTicket++;this.scene.select(hit,multiple);this.followSelection();
   if(!this.inspector.hasClass('is-hidden'))this.renderInspector();this.schedule();
@@ -630,11 +651,11 @@ export class ImageGraphView extends ItemView {
   // Read fresh rather than trusting the last frame's hover: a fast pointer can arrive
   // between frames, and a press must land on what is under it now.
   const p=this.world(event),grip=this.gripAt(p),endpoint=this.scene.endpointAt(p),hit=this.mode!=='select'||event.altKey?(endpoint?{endpoint}:null):this.hit(p);
-  this.drag={pointer:event.pointerId,kind:'waiting',start:p,screen:{x:event.clientX,y:event.clientY},origin:{...this.camera},hit,forcePan:this.space||event.button===1,forceMove:event.altKey||this.mode==='move'};
+  this.drag={pointer:event.pointerId,kind:'waiting',start:p,screen:{x:event.clientX,y:event.clientY},origin:{...this.camera},hit,forcePan:this.space||event.button===1,forceMove:event.altKey&&!this.scene.groups.length||this.mode==='move'};
   const intent=pressIntent({shift:event.shiftKey,space:this.space,button:event.button,mode:this.mode,onGrip:!!grip});
   if(intent==='marquee')this.drag.marquee={base:this.scene.selectedImages,last:p};
   else if(intent==='handle'&&grip){this.drag.kind='handle';this.draft={kind:'resize',...grip,shape:grip.origin};}
-  if(event.pointerType==='touch')this.longPress=this.win.setTimeout(()=>{if(this.drag?.kind==='waiting'){const target=this.drag.hit;this.drag=null;this.pointAt(target);this.menu(event,target);}},550);
+  if(event.pointerType==='touch')this.longPress=this.win.setTimeout(()=>{if(this.drag?.kind==='waiting'){const {start,hit}=this.drag;this.drag=null;this.menuAt(start,hit,event);}},550);
  }
  private pointerMove(event:PointerEvent){
   // Hover comes first: most moves carry no button, and the guard below drops those.
@@ -670,6 +691,7 @@ export class ImageGraphView extends ItemView {
   if(drag.kind==='waiting'&&!drag.forcePan){
    if(this.mode==='connect'&&drag.hit&&'endpoint'in drag.hit)this.connect(drag.hit.endpoint);
    else if(this.mode==='polygon'&&drag.hit&&'endpoint'in drag.hit){const imageId=drag.hit.endpoint.imageId,r=this.positions.get(imageId)!;if(!this.draft)this.draft={kind:'polygon',imageId,points:[]};const polygon=this.polygon;if(polygon?.imageId===imageId){const p=this.world(event),point={x:clamp((p.x-r.x)/r.width,0,1),y:clamp((p.y-r.y)/r.height,0,1)},first=polygon.points[0],last=polygon.points.at(-1);if(first&&polygon.points.length>=3&&Math.hypot((point.x-first.x)*r.width,(point.y-first.y)*r.height)*this.camera.scale<10)this.finishPolygon();else if(!last||Math.hypot((point.x-last.x)*r.width,(point.y-last.y)*r.height)*this.camera.scale>3)polygon.points.push(point);this.setSelection(imageSelection([imageId]));}}
+   else if(this.pressGroup(drag,event.shiftKey||this.describer.several))void 0;
    else if(drag.hit||!this.describer.several)this.select(drag.hit,event.shiftKey||this.describer.several);
   }else if(drag.kind==='image'&&drag.origins){const moved=this.scene.movedRecords(drag.origins.keys());this.renderer.invalidate();
    if(!this.exploration&&moved.length)this.saveMoved(moved);}
@@ -703,7 +725,7 @@ export class ImageGraphView extends ItemView {
  private finishPolygon(){const polygon=this.polygon;if(polygon&&polygon.points.length>=3){const points=polygon.points,area=Math.abs(points.reduce((sum,p,i)=>{const q=points[(i+1)%points.length];return sum+p.x*q.y-q.x*p.y;},0))/2;if(area<.00001){say('Choose polygon corners that enclose an area.');return;}this.createRegion(polygon.imageId,{type:'polygon',points:[...points]});}else say('Select at least three polygon points.');}
  private connect(endpoint:Endpoint){const source=this.pending;if(!source){this.draft={kind:'connect',source:endpoint};this.schedule();return;}if(source.imageId===endpoint.imageId&&source.regionId===endpoint.regionId){say('Choose a different endpoint.');return;}const edge:EdgeRecord={id:this.host.freshId('edges'),source,target:endpoint,direction:'none',properties:{relation:'related to'}};this.draft=null;this.mode='select';this.run(async()=>{await this.host.saveEdge(edge);this.select({edge});this.openInspector();});}
  private beginConnect(endpoint?:Endpoint){this.cancel();this.mode='connect';this.draft=endpoint?{kind:'connect',source:endpoint}:null;this.schedule();}
- private setMode(mode:Mode){this.cancel();this.mode=mode;this.canvas.focus();this.schedule();}
+ private setMode(mode:Mode){this.cancel();if(mode==='move'&&this.exploration?.sheet){this.sayRows();return;}this.mode=mode;this.canvas.focus();this.schedule();}
  private cancel(){this.clearLongPress();this.drag=null;this.draft=null;this.hover=null;this.hoverPoint=null;this.hoverRead=null;this.grip=null;this.mode='select';this.space=false;this.pointers.clear();this.pinch=null;this.schedule();}
  /** Obsidian's own canvas and Penpot agree: the wheel scrolls and ctrl or the command key
   * zooms. Before this, every wheel gesture zoomed, deltaX did nothing, and a trackpad
@@ -735,6 +757,7 @@ export class ImageGraphView extends ItemView {
    case'expand':return this.expandImages([...this.selected]);
    case'pin':return this.pinImages([...this.selected]);
    case'properties':return this.openInspector();
+   case'arrange':{const ex=this.exploration;if(ex)return this.setArrange(ex.arrange==='web'?'groups':'web');say('Explore an image or a relation first. Then you can show it in groups.');return;}
    case'save':return this.saveExploration();
    case'open':return this.pickExploration();
    case'find':return this.findImage();
@@ -811,7 +834,7 @@ export class ImageGraphView extends ItemView {
   * disagree — `pointAt` has already put the hit into the selection, or left a selection that
   * held it standing.
   */
- private menu(point:{clientX:number;clientY:number},hit:Hit|null,event?:MouseEvent,everything=hit===null){
+ private menu(point:{clientX:number;clientY:number},hit:Hit|null,event?:MouseEvent,everything=hit===null,group=false){
   const menu=event?Menu.forEvent(event):new Menu();
   let open=false;
   const section=()=>{if(open)menu.addSeparator();open=false;};
@@ -819,7 +842,7 @@ export class ImageGraphView extends ItemView {
   const ex=this.exploration;
   if(hit&&'endpoint'in hit){
    const e=hit.endpoint,region=e.regionId?this.scene.regions.get(e.regionId):undefined,foreign=!!region&&isForeignRegion(region);
-   const ids=!e.regionId&&this.selected.has(e.imageId)?[...this.selected]:[e.imageId],many=ids.length>1,these=many?`these ${ids.length} images`:'this image';
+   const ids=!e.regionId&&this.selected.has(e.imageId)?[...this.selected]:[e.imageId],many=ids.length>1,single=!(group&&many),these=many?`these ${ids.length} images`:'this image';
    if(region){
     // The region first: it is what was pointed at. Its image follows.
     item('Connect from here','git-fork',()=>this.beginConnect(e));
@@ -830,19 +853,20 @@ export class ImageGraphView extends ItemView {
    }
    item(many?`Explore ${these}`:'Explore connections','compass',()=>this.exploreImages(ids));
    if(ex){if(ex.countsHops)item(many?`Expand neighbors of ${these}`:'Expand neighbors','expand',()=>this.expandImages(ids));
-    const pinnable=ids.filter(id=>!ex.isAnchor(id)),release=pinnable.every(id=>ex.pinned.has(id));
+    const pinnable=ex.sheet?[]:ids.filter(id=>!ex.isAnchor(id)),release=pinnable.every(id=>ex.pinned.has(id));
     if(pinnable.length)item(`${release?'Unpin':'Pin'} ${many?`${pinnable.length} images`:'image'}`,release?'pin-off':'pin',()=>this.pinImages(pinnable));}
    if(!region){
     section();
-    item('Connect from here','git-fork',()=>this.beginConnect(e));
+    // A title is no one image, so what is for one image is not in its menu.
+    if(single)item('Connect from here','git-fork',()=>this.beginConnect(e));
     // With the whole view below, the tools are in their own group.
-    if(!everything){item(many?'Move these images':'Move image','move',()=>this.setMode('move'));item('Draw rectangle region','square',()=>this.setMode('rect'));item('Draw polygon region','pen-tool',()=>this.setMode('polygon'));}
+    if(!everything){/* Groups have their places from the connections. */if(!ex?.sheet)item(many?'Move these images':'Move image','move',()=>this.setMode('move'));item('Draw rectangle region','square',()=>this.setMode('rect'));item('Draw polygon region','pen-tool',()=>this.setMode('polygon'));}
     item('Properties','settings-2',()=>this.openInspector());
    }
    section();
-   item('Open image','image',()=>this.run(()=>this.host.openImage(e.imageId)));
-   item('Open companion note','file-text',()=>this.run(()=>this.host.openCompanion(e.imageId)));
-   if(this.host.annotationAvailable())item('Annotate in Image Annotation','pen-tool',()=>this.run(()=>this.host.annotateInAnnotation(e.imageId)));
+   if(single)item('Open image','image',()=>this.run(()=>this.host.openImage(e.imageId)));
+   if(single)item('Open companion note','file-text',()=>this.run(()=>this.host.openCompanion(e.imageId)));
+   if(single&&this.host.annotationAvailable())item('Annotate in Image Annotation','pen-tool',()=>this.run(()=>this.host.annotateInAnnotation(e.imageId)));
    item(`Describe ${these}…`,'pencil',()=>this.describe(ids));
    if(many)item(`Add a property to ${these}…`,'list-plus',()=>this.addProperty(ids));
    if(!ex&&!everything){section();item(`Return ${these} to the grid`,'layout-grid',()=>this.returnToGrid(ids));}
@@ -858,7 +882,9 @@ export class ImageGraphView extends ItemView {
    const left=this.host.leftOnes.list;
    if(left.length)item(left.length===1?`Go back to ${this.leftName(left[0])}`:'Go back to an exploration you left…','undo',()=>this.pickLeft());
    section();
-   if(ex)item('Back to the vault','arrow-left',()=>this.exitExploration());
+   if(ex){item('Back to the vault','arrow-left',()=>this.exitExploration());
+    if(ex.sheet)item('Go to a group…','list',()=>this.pickGroup());
+    item(ex.sheet?'Show as a web':'Show in groups',ex.sheet?'git-fork':'layout-grid',()=>this.setArrange(ex.sheet?'web':'groups'));}
    item('Describe images…','pencil',()=>this.describe());
    item('Fit everything','maximize',()=>this.fit());
    if(this.selected.size)item('Zoom to the selection','zoom-in',()=>this.zoomPreset('selection'));
@@ -969,7 +995,7 @@ export class ImageGraphView extends ItemView {
   const openImage=actions.createEl('button',{text:'Open image'});openImage.onclick=()=>this.run(()=>this.host.openImage(imageId));
   const open=actions.createEl('button',{text:'Companion note'});open.onclick=()=>this.run(()=>this.host.openCompanion(imageId));
   const loading=this.inspector.createEl('p',{cls:'image-graph-inspector-sub',text:'Loading properties…'});
-  this.run(async()=>{const props=await this.host.readMetadata(imageId);if(!this.active||ticket!==this.metadataTicket)return;loading.remove();this.propertyEditor(props,p=>this.host.saveMetadata(imageId,p),[...RESERVED_KEYS]);});
+  this.run(async()=>{let props:Properties;try{props=await this.host.readMetadata(imageId);}catch(error){if(this.active&&ticket===this.metadataTicket)loading.setText(error instanceof Error?error.message:String(error));return;}if(!this.active||ticket!==this.metadataTicket)return;loading.remove();let shown=props;this.propertyEditor(props,async next=>{await this.host.saveMetadata(imageId,next,shown);shown=next;},[...RESERVED_KEYS]);});
  }
  /** A caption on the left and the control on the right, one line. */
  private field(caption:string):HTMLElement{const row=this.inspector.createEl('label',{cls:'image-graph-inspector-field'});row.createSpan({cls:'image-graph-inspector-caption',text:caption});return row;}
@@ -1047,18 +1073,17 @@ export class ImageGraphView extends ItemView {
  exploreImage(imageId:string){this.exploreImages([imageId]);}
  /** One picture, the two a connection joins, or every picture of a selection. */
  exploreImages(imageIds:readonly string[]){
-  const next=Exploration.fromImages(this.snapshot,imageIds,this.home());
+  const next=Exploration.fromImages(this.snapshot,imageIds,this.home(),this.chosen);
   if(!next)return;
   this.leave();this.cancel();
   this.exploration=next;
   this.setSelection(imageSelection(next.roots));this.depthSelect.value='1';this.relationSelect.value='';this.rebuild(true);this.clean=next.arrangement();
-  if(next.leftOut)say(limitText(0,next.leftOut),{ms:8000});
  }
  /** Everything one relation joins, as a graph. There is no starting image and no hop count:
   * a relation is a shape the whole vault has, not a view from one picture. */
  exploreRelation(relation:string){
   if(!relation)return;
-  const next=Exploration.fromRelation(this.snapshot,relation,this.home());
+  const next=Exploration.fromRelation(this.snapshot,relation,this.home(),this.chosen);
   if(!next){say(`Nothing is connected by “${relation}”.`);return;}
   this.leave();this.cancel();
   this.exploration=next;
@@ -1082,10 +1107,36 @@ export class ImageGraphView extends ItemView {
  /** Outside an exploration there is nothing to expand, so the images are explored instead. */
  expandImages(imageIds:readonly string[]){const ex=this.exploration;if(!imageIds.length)return;if(!ex){this.exploreImages(imageIds);return;}for(const id of imageIds)ex.expand(id);this.rebuild(true);}
  /** One state for the set: all pinned becomes all free; anything else becomes all pinned. */
- pinImages(imageIds:readonly string[]){const ex=this.exploration;if(!ex)return;const ids=imageIds.filter(id=>!ex.isAnchor(id));if(!ids.length)return;
+ pinImages(imageIds:readonly string[]){const ex=this.exploration;if(!ex)return;if(ex.sheet){this.sayRows();return;}const ids=imageIds.filter(id=>!ex.isAnchor(id));if(!ids.length)return;
   const release=ids.every(id=>ex.pinned.has(id));for(const id of ids)if(release||!ex.pinned.has(id))ex.togglePin(id);this.schedule();}
+ /** The same images in rows, or as a web. Nothing is written: a save keeps which one it was. */
+ setArrange(arrange:Arrange){const ex=this.exploration;if(!ex)return;this.app.saveLocalStorage(ARRANGE_KEY,arrange);if(ex.arrange===arrange)return;this.cancel();ex.setArrange(arrange);this.rebuild(true);if(arrange==='web'&&ex.graph.beyond)say(limitText(ex.graph.beyond),{ms:8000});}
+ /** What the person selected last on this device, web or groups. */
+ private get chosen():Arrange{return this.app.loadLocalStorage(ARRANGE_KEY)==='web'?'web':'groups';}
+ private sayRows(){say('In groups the images stand in rows. Select Web to arrange them yourself.');}
+ /** A title stands for the images under it. True when the press was on one. */
+ private pressGroup(drag:Drag,more:boolean):boolean{
+  const group=drag.hit?null:this.scene.groupAt(drag.start);if(!group||this.mode!=='select')return false;
+  this.selectGroup(group,more);return true;
+ }
+ private selectGroup(group:Group,more=false){this.scene.selectGroup(group,more);this.followSelection();this.openInspectorIfOpen();this.schedule();}
+ private pickGroup(){
+  const items=this.scene.groups.map(group=>({title:groupTitle(group,id=>this.scene.caption(id))[0],group}));
+  // Obsidian gives the focus back to what had it, so the canvas gets it after that.
+  new GroupPicker(this.app,items,({images})=>{const group=this.scene.groups.find(item=>item.images[0]===images[0]);if(!group){say('That group is not there any more.');return;}this.selectGroup(group);this.fit(group.box);this.win.setTimeout(()=>{if(this.active)this.canvas.focus();},0);}).open();
+ }
+ /** What the groups on screen are, and how the selected image is connected. */
+ private groupText(ex:Exploration):string{
+  const {scene}=this,name=(id:string)=>scene.caption(id),one=this.selected.size===1?[...this.selected][0]:null;
+  if(one){const {ids,byTies}=this.lit();return tiesText(name(one),tiesOf(ex.graph.edges,one),{unlined:scene.unlined,filter:ex.filter,bright:byTies?ids:null});}
+  return sheetText(scene.groups,{images:ex.graph.ids.length,...(ex.anchor?{start:name(ex.anchor)}:{}),...(ex.relation?{relation:ex.relation,renamed:ex.renamedRelation}:{})});
+ }
  private rebuild(refit:boolean){if(!this.exploration)return;
-  this.scene.rebuildExploration();if(refit)this.fit();this.schedule();}
+  // Groups are sorted again when a connection changes. What is selected stays where the person looks.
+  const one=this.scene.groups.length&&!refit?[...this.selected].find(id=>this.positions.has(id)):undefined,was=one?this.positions.get(one):undefined;
+  this.scene.rebuildExploration();const now=one?this.positions.get(one):undefined,{scale}=this.camera;
+  if(refit)this.fit();else if(was&&now&&this.scene.groups.length)this.camera={...this.camera,x:this.camera.x+(was.x-now.x)*scale,y:this.camera.y+(was.y-now.y)*scale};
+  this.schedule();}
  exitExploration(){const ex=this.exploration;if(!ex)return;this.leave();this.exploration=null;if(ex.savedCamera)this.camera={...ex.savedCamera};else this.fit();this.setSelection(keepImages(this.selection));this.cancel();this.schedule();}
 
  // ---- saved explorations -----------------------------------------------------------------
@@ -1247,7 +1298,7 @@ export class ImageGraphView extends ItemView {
  private savedWords(ex:Exploration,saved:SavedExploration,before:SavedExploration|null):string{
   const kept=(of:SavedExploration|null)=>(of?.places??[]).filter(place=>place.kept&&!(place.id&&ex.positions.has(place.id))).map(place=>place.path),was=new Set(kept(before)),now=kept(saved);
   const hidden=now.some(path=>!was.has(path))?`${now.length} ${now.length===1?'image is':'images are'} not on screen now. The note keeps ${now.length===1?'its place':'their places'}.`:'';
-  return[hidden,limitText(ex.graph.beyond,ex.leftOut)].filter(Boolean).join(' ');
+  return[hidden,limitText(ex.graph.beyond)].filter(Boolean).join(' ');
  }
  /** Ask for a name and save under it. The old note, if there is one, stays as it is. */
  nameExploration(){
@@ -1324,10 +1375,20 @@ export class ImageGraphView extends ItemView {
   if(news.images.length)this.cardNews.createEl('button',{text:news.images.length===1?'Select the new image':'Select the new images'}).onclick=()=>{this.setSelection(imageSelection(news.images.filter(id=>this.positions.has(id))));const box=this.scene.bounds(this.selected);if(box&&![...this.selected].some(id=>overlaps(this.positions.get(id)!,this.viewRect(this.canvas.clientWidth,this.canvas.clientHeight))))this.fit();this.openInspectorIfOpen();this.canvas.focus();this.schedule();};
   this.cardNews.createEl('button',{text:'\u2715',attr:{'aria-label':'Close this message'}}).onclick=()=>{this.news=null;this.canvas.focus();this.schedule();};
  }
+ /** Groups fill the space that the buttons and the text leave free: a title under a button cannot be read or pressed. */
+ private fitSheet(box:Rect){
+  const ex=this.exploration!,{left,top}=this.covered();this.pathText.removeClass('is-hidden');this.syncCard();this.syncGroupText(ex);
+  const {clientWidth,clientHeight}=this.canvas,above=Math.max(top,this.card.offsetParent?this.card.offsetTop+this.card.offsetHeight:0),below=this.pathText.offsetParent?clientHeight-this.pathText.offsetTop:FOOTER_BAND;
+  // A pane that is too low for all of it: the text can cover images, and the images stay large enough to see.
+  const height=clientHeight-above-below>=MIN_VIEWPORT/2?clientHeight-above-below:clientHeight-above,camera=fitBox(box,{width:(clientWidth||800)-left,height:height||600},{padX:24,padY:16,minScale:.002,maxScale:MAX_FIT_SCALE});
+  this.camera={...camera,x:camera.x+left,y:camera.y+above};this.schedule();
+ }
  private fit(box?:Rect|null){
-  const anchor=this.exploration?.anchor??null;const root=!box&&anchor?this.positions.get(anchor):null;
-  box=box??this.scene.bounds(this.positions.keys());
+  const anchor=this.exploration?.sheet?null:this.exploration?.anchor??null;const root=!box&&anchor?this.positions.get(anchor):null;
+  const sheet=this.scene.sheetBounds;
+  box=box??sheet??this.scene.bounds(this.positions.keys());
   if(!box)return;
+  if(sheet){this.fitSheet(box);return;}
   const {left,top}=this.covered(),viewport={width:(this.canvas.clientWidth||800)-left,height:(this.canvas.clientHeight||600)-top};
   // An anchored neighbourhood keeps its starting picture in the middle, so the camera has to
   // reach as far past it as the furthest image on the other side does.

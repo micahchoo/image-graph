@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import {DEFAULT_PALETTE, renderScene, themePalette} from '../src/render';
+import {Exploration} from '../src/exploration';
 import {recordingContext} from './fake-canvas';
 import type {EdgeRecord, ImageRecord, Rect, RegionRecord} from '../src/types';
 
@@ -56,5 +57,14 @@ describe('the still renderer draws what the view draws', () => {
   const {ctx, calls} = recordingContext();
   renderScene(ctx, {images: [image('a'), image('between'), image('b')], positions, edges: [edge('e', 'a', 'b')], regions: []}, view(.05));
   expect(calls.filter(call => call.startsWith('arcTo(')).length).toBe(0);
+ });
+});
+describe('a still of groups', () => {
+ it('draws frames, titles and tiles, and no line', () => {
+  const images = Array.from({length: 45}, (_, n) => ({id: `i${n}`, path: `i${n}.png`, x: 0, y: 0, width: 300, height: 240}));
+  const data = {images, regions: [], edges: images.slice(1).map((image, n) => ({id: `e${n}`, source: {imageId: 'i0'}, target: {imageId: image.id}, direction: 'forward' as const, properties: {relation: 'near'}}))};
+  const ex = Exploration.fromRelation(data, 'near', null)!; ex.rebuild(data); const {ctx, calls} = recordingContext(); let tiles = 0, thumbnails = 0;
+  renderScene(ctx, {images, positions: ex.positions, edges: data.edges, regions: [], sheet: ex.sheet, captions: new Map(images.map(image => [image.id, image.id]))}, {camera: {x: 0, y: 0, scale: .15}, width: 2000, height: 2000, palette: DEFAULT_PALETTE, thumbnail: () => { thumbnails++; return null; }, tile: () => { tiles++; return null; }});
+  const text = calls.join('\n'); expect([tiles, thumbnails]).toEqual([45, 0]); expect(text).toContain('45 images'); expect(text).not.toContain('"near"'); expect(text).not.toContain('i7"');
  });
 });

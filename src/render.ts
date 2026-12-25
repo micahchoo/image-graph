@@ -2,19 +2,28 @@ import type {Camera, EdgeRecord, ImageRecord, Point, Rect, RegionRecord} from '.
 import {edgeEndpoints} from './edge-endpoints';
 import {relationOf} from './properties';
 import {onScreen, overlaps} from './geometry';
+import {viewportRect} from './camera';
 import {shortenLabel, type Palette} from './presentation';
 export {DEFAULT_PALETTE, themePalette} from './presentation';
 import {LANE, ROUTE_LIMIT, ROUTE_MIN_SCALE, routeOrthogonal} from './routing';
 import {isForeignRegion} from './annotations';
+import {drawGroups} from './group-titles';
+import {ROW_GAP, type Sheet} from './groups';
 
 export interface Scene {
  images: readonly ImageRecord[];
  positions: ReadonlyMap<string, Rect>;
  edges: readonly EdgeRecord[];
  regions: readonly RegionRecord[];
+ /** The groups that the images stand in, if they do. Their lines are not drawn: the groups say them. */
+ sheet?: Pick<Sheet, 'groups' | 'strip'> | null;
  /** Display names. Absent means draw no captions. */
  captions?: ReadonlyMap<string, string>;
 }
+
+type Tile = {source: CanvasImageSource; x: number; y: number; width: number; height: number};
+/** The size of a tile. A few hundred thumbnails for a few pixels each do not fit in their store together. */
+const TILE = 64;
 
 export interface SceneView {
  camera: Camera;
@@ -23,6 +32,8 @@ export interface SceneView {
  palette: Palette;
  /** Whatever the caller already holds for this image. Nothing is loaded here. */
  thumbnail(image: ImageRecord): CanvasImageSource | null;
+ /** A small part of a picture that holds many. Asked first for an image that is not larger on the screen. */
+ tile?(image: ImageRecord): Tile | null;
 }
 
 /**
@@ -39,6 +50,8 @@ export function renderScene(ctx: CanvasRenderingContext2D, scene: Scene, view: S
  const {camera, palette} = view, scale = camera.scale;
  const toScreen = (rect: Rect) => ({x: rect.x * scale + camera.x, y: rect.y * scale + camera.y, width: rect.width * scale, height: rect.height * scale});
  ctx.save();
+ // In a note, the canvas takes these from the page, which can go from right to left.
+ ctx.textAlign = 'left'; ctx.direction = 'ltr';
  ctx.fillStyle = palette.bg;
  ctx.fillRect(0, 0, view.width, view.height);
 
@@ -47,11 +60,18 @@ export function renderScene(ctx: CanvasRenderingContext2D, scene: Scene, view: S
   return !!rect && onScreen(rect, camera, view.width, view.height);
  });
 
+ if (scene.sheet) {
+  ctx.save(); ctx.translate(camera.x, camera.y); ctx.scale(scale, scale);
+  drawGroups(ctx, scene.sheet.groups, scene.sheet.strip, id => scene.captions?.get(id) ?? '', camera, palette, viewportRect(camera, view.width, view.height));
+  ctx.restore();
+ }
  for (const image of shown) {
   const box = toScreen(scene.positions.get(image.id)!);
   ctx.fillStyle = image.missing ? palette.missing : palette.card;
   ctx.fillRect(box.x, box.y, box.width, box.height);
-  const source = image.missing ? null : view.thumbnail(image);
+  const tile = !image.missing && Math.max(box.width, box.height) <= TILE ? view.tile?.(image) : null;
+  if (tile) { ctx.drawImage(tile.source, tile.x, tile.y, tile.width, tile.height, box.x, box.y, box.width, box.height); continue; }
+  const source = image.missing || view.tile && Math.max(box.width, box.height) <= TILE ? null : view.thumbnail(image);
   if (source) ctx.drawImage(source, box.x, box.y, box.width, box.height);
  }
 
@@ -78,7 +98,7 @@ export function renderScene(ctx: CanvasRenderingContext2D, scene: Scene, view: S
  const regions = new Map(scene.regions.map(region => [region.id, region]));
  ctx.font = `${Math.max(10, Math.round(12 * Math.min(1, scale * 2)))}px ${palette.font}`;
  ctx.textBaseline = 'alphabetic';
- const drawn = scene.edges.filter(edge => byImage.has(edge.source.imageId) || byImage.has(edge.target.imageId));
+ const drawn = scene.sheet ? [] : scene.edges.filter(edge => byImage.has(edge.source.imageId) || byImage.has(edge.target.imageId));
  // The view routes a line around the pictures between its ends. A snapshot of that view must
  // show the line the owner saw, not a chord through them.
  const routing = scale > ROUTE_MIN_SCALE && drawn.length <= ROUTE_LIMIT;
@@ -110,7 +130,7 @@ export function renderScene(ctx: CanvasRenderingContext2D, scene: Scene, view: S
    const name = scene.captions.get(image.id);
    if (!name) continue;
    const box = toScreen(scene.positions.get(image.id)!);
-   if (box.width < 40) continue;
+   if (box.width < 40 || scene.sheet && ROW_GAP * scale < 16) continue;
    ctx.fillText(shortenLabel(name, box.width, text => ctx.measureText(text).width), box.x, box.y + box.height + 4);
   }
  }

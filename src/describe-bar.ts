@@ -104,7 +104,7 @@ export class DescribeBar {
   this.el.onpointerdown = event => { this.pointer = event.pointerType === 'mouse'; if (event.target instanceof this.win.HTMLElement && event.target.closest('button')) event.preventDefault(); };
   this.el.onkeydown = event => this.key(event);
  }
- private get win(): Window & typeof globalThis { return this.el.ownerDocument.defaultView ?? window; }
+ private get win(): Window & {HTMLElement: typeof HTMLElement} { return this.el.ownerDocument.defaultView ?? window; }
  get open(): boolean { return this.isOpen; }
  get several(): boolean { return this.isOpen && this.isSeveral; }
  /** A person typed another name, and it is not taken yet. */
